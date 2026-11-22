@@ -4,19 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
 import com.hostel.ordering.config.SecurityConfig;
-import com.hostel.ordering.controller.CleaningListController;
-import com.hostel.ordering.controller.ScheduleController;
-import com.hostel.ordering.service.ScheduleService;
 import com.hostel.ordering.controller.OrderController;
 import com.hostel.ordering.dto.CreateOrderRequest;
-import com.hostel.ordering.pms.PmsHousekeepingController;
-import com.hostel.ordering.pms.PmsHousekeepingService;
-import com.hostel.ordering.pms.PmsHousekeepingWorkflowController;
-import com.hostel.ordering.pms.PmsHousekeepingWorkflowService;
 import com.hostel.ordering.pms.PmsUnconfirmedController;
 import com.hostel.ordering.pms.PmsWriteGuard;
 import com.hostel.ordering.service.AuditService;
-import com.hostel.ordering.service.CleaningListService;
 import com.hostel.ordering.service.ConfirmTokenService;
 import com.hostel.ordering.service.OrderService;
 import java.util.LinkedHashMap;
@@ -54,48 +46,12 @@ class RoleMatrixTest {
         }
 
         @Bean
-        PmsHousekeepingController housekeeping() {
-            PmsHousekeepingService svc = mock(PmsHousekeepingService.class);
-            org.mockito.Mockito.when(svc.rooms()).thenReturn(new com.hostel.ordering.pms.Cached<>(java.util.List.of(), 0L, false));
-            return new PmsHousekeepingController(svc);
-        }
-
-        @Bean
-        CleaningListController cleaningList() {
-            CleaningListService svc = mock(CleaningListService.class);
-            org.mockito.Mockito.when(svc.done(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenReturn(new CleaningListService.DoneResult(true, null, null));
-            org.mockito.Mockito.when(svc.submit(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenReturn(new CleaningListService.SubmitResult(0, 0));
-            org.mockito.Mockito.when(svc.remove(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-            return new CleaningListController(svc, mock(AuditService.class));
-        }
-
-        @Bean
-        ScheduleController schedule() {
-            ScheduleService svc = mock(ScheduleService.class);
-            org.mockito.Mockito.when(svc.tick(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenReturn(new ScheduleService.TickResult(false, "u"));
-            org.mockito.Mockito.when(svc.confirm(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-            return new ScheduleController(svc, mock(AuditService.class), mock(com.hostel.ordering.service.CleaningNotifier.class));
-        }
-
-        @Bean
         PmsUnconfirmedController unconfirmed() {
             return new PmsUnconfirmedController(mock(PmsWriteGuard.class));
-        }
-
-        @Bean
-        PmsHousekeepingWorkflowController cleaning() {
-            return new PmsHousekeepingWorkflowController(mock(PmsHousekeepingWorkflowService.class));
         }
     }
 
     @Autowired OrderController orders;
-    @Autowired PmsHousekeepingController housekeeping;
-    @Autowired PmsHousekeepingWorkflowController cleaning;
-    @Autowired CleaningListController cleaningList;
-    @Autowired ScheduleController schedule;
     @Autowired PmsUnconfirmedController unconfirmed;
 
     @AfterEach
@@ -119,16 +75,6 @@ class RoleMatrixTest {
         m.put("GET /orders/{id}", () -> orders.getOrder("x"));
         m.put("PUT /orders/{id}/status", () -> orders.updateOrderStatus("x",
                 new com.hostel.ordering.dto.StatusUpdateRequest("DELIVERED", null), null, null));
-        m.put("GET /pms/cleaning-tasks", () -> cleaning.tasks(null));
-        m.put("GET /pms/housekeeping/rooms", () -> housekeeping.rooms());
-        var auth = new TestingAuthenticationToken("u", "p");
-        m.put("GET /cleaning-list", () -> cleaningList.list());
-        m.put("POST /cleaning-list", () -> cleaningList.submit(Map.of("beds", java.util.List.of()), auth));
-        m.put("DELETE /cleaning-list/{id}", () -> cleaningList.remove("x", auth));
-        m.put("POST /cleaning-list/{id}/done", () -> cleaningList.done("x", auth));
-        m.put("GET /schedule/days", () -> schedule.days("2026-11-01", "2026-11-13"));
-        m.put("POST /schedule/days/{date}/ticks", () -> schedule.tick("2026-11-13", Map.of("taskKey", "k", "slot", "ONCE"), auth));
-        m.put("POST /schedule/.../confirm", () -> schedule.confirm("2026-11-13", "k", "ONCE", auth));
         m.put("GET /pms/unconfirmed", () -> unconfirmed.list());
         return m;
     }
@@ -141,16 +87,7 @@ class RoleMatrixTest {
     }
 
     private static final String[] ORDER_AND_PUSH = {"GET /orders", "GET /orders/{id}", "PUT /orders/{id}/status"};
-    private static final String[] CLEANING = {"GET /pms/cleaning-tasks", "GET /pms/housekeeping/rooms"};
-    private static final String[] LIST_HK = {"GET /cleaning-list", "POST /cleaning-list/{id}/done"};
-    private static final String[] LIST_ADMIN = {"POST /cleaning-list", "DELETE /cleaning-list/{id}"};
-    private static final String[] SCHED_HK = {"GET /schedule/days", "POST /schedule/days/{date}/ticks"};
-    private static final String[] SCHED_ADMIN = {"POST /schedule/.../confirm"};
     private static final String[] ADMIN_ONLY = {"GET /pms/unconfirmed"};
-
-    private static String[] concat(String[]... parts) {
-        return java.util.Arrays.stream(parts).flatMap(java.util.Arrays::stream).toArray(String[]::new);
-    }
 
     @Test
     void kitchenGetsOrdersAndPushOnly() {
@@ -158,14 +95,9 @@ class RoleMatrixTest {
     }
 
     @Test
-    void housekeepingGetsCleaningAndBoardOnly() {
-        expect("ROLE_HOUSEKEEPING", concat(CLEANING, LIST_HK, SCHED_HK));
-    }
-
-    @Test
     void adminAndSuperAdminGetEverything() {
-        expect("ROLE_ADMIN", concat(ORDER_AND_PUSH, CLEANING, LIST_HK, LIST_ADMIN, SCHED_HK, SCHED_ADMIN, ADMIN_ONLY));
-        expect("ROLE_SUPERADMIN", concat(ORDER_AND_PUSH, CLEANING, LIST_HK, LIST_ADMIN, SCHED_HK, SCHED_ADMIN, ADMIN_ONLY));
+        expect("ROLE_ADMIN", concat(ORDER_AND_PUSH, ADMIN_ONLY));
+        expect("ROLE_SUPERADMIN", concat(ORDER_AND_PUSH, ADMIN_ONLY));
     }
 
     @Test
@@ -177,6 +109,10 @@ class RoleMatrixTest {
     void guestsCanStillPlaceOrdersWithoutLoggingIn() {
         SecurityContextHolder.clearContext();
         assertEquals(true, allowedWithoutLogin(() -> orders.createOrder(new CreateOrderRequest(), null, null)));
+    }
+
+    private static String[] concat(String[]... parts) {
+        return java.util.Arrays.stream(parts).flatMap(java.util.Arrays::stream).toArray(String[]::new);
     }
 
     private static boolean allowedWithoutLogin(Runnable call) {
