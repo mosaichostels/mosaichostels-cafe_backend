@@ -1,0 +1,4 @@
+# Host-local: attempt records (argv, paths, pids), locks held mid-write, temp files.
+tasks/*/attempts/
+tasks/*/.lock
+*.tmp
