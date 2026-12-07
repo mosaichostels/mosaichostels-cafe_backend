@@ -72,10 +72,9 @@
         "../AGENTS.md",
         "../docs/backend/AGENTS.md",
         ".claude/settings.json",
-        ".codex/hooks.json",
         "src/main/java/com/hostel/ordering/service/OrderService.java"
       ],
-      "tokens_est": 863
+      "tokens_est": 919
     },
     {
       "file": "OBSERVABILITY.md",
@@ -132,7 +131,7 @@
         "scripts/**",
         "pom.xml"
       ],
-      "tokens_est": 679
+      "tokens_est": 695
     },
     {
       "file": "TESTING.md",

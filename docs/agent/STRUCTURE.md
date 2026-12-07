@@ -26,6 +26,6 @@ Other paths:
 - `scripts/promote-superadmin.sh`: sets one user to `ROLE_SUPERADMIN` and bumps `tokensValidFrom` (needs `MONGODB_URI`, `mongosh`)
 - `scripts/migrate-staff-to-kitchen.sh`: rewrites `ROLE_STAFF`/`STAFF` to `ROLE_KITCHEN` in every user's roles, also drops the unused `cleaning_assignments` collection, `--dry-run` supported (needs `MONGODB_URI`, `mongosh`)
 - `.github/workflows/sync_to_hf.yml`: CI + deploy. `Dockerfile`, `pom.xml`, `README.md` (HF front matter)
-- `.claude/settings.json`: tracked hooks (GOTCHAS.md). `.codex/hooks.json`: gitignored, local. `target/`: build output, ignored
+- `.claude/settings.json`: tracked hooks (GOTCHAS.md). Codex guard and post-edit hooks run from the managed machine-wide `/etc/codex/hooks.json` (GOTCHAS.md). `target/`: build output, ignored
 
 Do NOT touch without the user: `application-prod.yml` (hook-blocked, deploys on push), `sync_to_hf.yml`.

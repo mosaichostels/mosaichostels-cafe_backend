@@ -1,12 +1,12 @@
 Read when: debugging, deploying, editing hooks, or before touching prod config.
 Verified: 2026-11-17 on `main`
-Covers: ../AGENTS.md, ../docs/backend/AGENTS.md, .claude/settings.json, .codex/hooks.json, src/main/java/com/hostel/ordering/service/OrderService.java
+Covers: ../AGENTS.md, ../docs/backend/AGENTS.md, .claude/settings.json, src/main/java/com/hostel/ordering/service/OrderService.java
 
 # Gotchas
 
 - Workspace coupling: rules, agents, skills and hook scripts live in the parent folder (not a repo, not on GitHub): `../AGENTS.md`, `../docs/backend/AGENTS.md`, `../.claude/{agents,skills,hooks}`.
-- `.claude/settings.json` hooks reference `$CLAUDE_PROJECT_DIR/../.claude/hooks/backend-*.sh` in the parent folder: `backend-guard-prod-config.sh` (PreToolUse; blocks edits to `application-prod.yml`, exit 2) and `backend-compile-check.sh` (PostToolUse on `*.java`, runs `mvn -q -o compile`, 120 s timeout; needs `jq` and an offline-ready `~/.m2`). Both exist and are executable. They break if the repo moves away from the workspace.
-- `.codex/hooks.json` is gitignored and calls `/Users/naveen/.agents/hooks/project_sync.py pre|post` (absolute; exists). Different from Claude hooks, so kept. `.agents/` does not exist here.
+- `.claude/settings.json` hooks reference `$CLAUDE_PROJECT_DIR/../.claude/hooks/backend-*.sh` in the parent folder: `backend-guard-prod-config.sh` (PreToolUse; blocks edits to `application-prod.yml`, exit 2) and `backend-compile-check.sh` (PostToolUse on `*.java`, runs `mvn -q -o compile`, 120 s timeout; needs `jq` and an offline-ready `~/.m2`). Both exist and are executable. They break if the repo moves away from the workspace. Claude project sync still runs from `.claude/settings.json` via `~/.claude/hooks/project_sync.py`.
+- Codex uses the managed machine-wide `/etc/codex/hooks.json` to run `~/.codex/hooks/project_sync.py` `pre` for Bash, apply_patch, Edit, Write, MultiEdit and NotebookEdit, and `post` for apply_patch, Edit and Write. The script selects rules by repo name, so the guard and post-edit behavior is unchanged. `.agents/` does not exist here.
 - Push to `main` force-pushes to the live Space after CI passes; a bad merge hits production.
 - Space sleeps without inbound traffic; `HeartbeatTask` and Docker HEALTHCHECK do not prevent it, so scheduled jobs (stale charge recovery, audit cleanup) may not fire while asleep.
 - Production CORS preflight is answered by the HF proxy; test origins with a real request.
