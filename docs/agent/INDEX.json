@@ -74,7 +74,7 @@
         ".claude/settings.json",
         "src/main/java/com/hostel/ordering/service/OrderService.java"
       ],
-      "tokens_est": 919
+      "tokens_est": 880
     },
     {
       "file": "OBSERVABILITY.md",
