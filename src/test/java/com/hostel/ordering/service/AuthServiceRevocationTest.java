@@ -6,11 +6,13 @@ import com.hostel.ordering.security.JwtUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -19,7 +21,10 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,6 +40,9 @@ class AuthServiceRevocationTest {
 
     @Mock
     AuditService auditService;
+
+    @Mock
+    PasswordEncoder encoder;
 
     AuthService authService;
     JwtUtils jwtUtils;
@@ -72,6 +80,22 @@ class AuthServiceRevocationTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> authService.refreshToken(token));
         assertEquals("Token was revoked by logout", ex.getMessage());
+    }
+
+    @Test
+    void registerInitialAdmin_savesTokenWatermarkForNewAdmin() {
+        authService.encoder = encoder;
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.empty());
+        when(encoder.encode("longenough")).thenReturn("enc");
+        long before = System.currentTimeMillis();
+
+        authService.registerInitialAdmin("alice", "longenough");
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(captor.capture());
+        Long watermark = captor.getValue().getTokensValidFrom();
+        assertNotNull(watermark);
+        assertTrue(watermark >= before && watermark <= System.currentTimeMillis());
     }
 
     @Test

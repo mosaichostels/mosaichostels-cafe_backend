@@ -120,12 +120,15 @@ public class EzeeClient {
         try {
             JsonNode root = objectMapper.readTree(json);
             // eZee is inconsistent: success payloads use "Errors" (plural, ErrorCode 0),
-            // but rejections use "Error" (singular) — check both or a rejection silently
-            // parses as success.
+            // and rejections can use "Error" (singular).
             JsonNode errors = root.path("Errors");
             if (!errors.isArray()) errors = root.path("Error");
-            String errorCode = errors.isArray() && !errors.isEmpty() ? errors.get(0).path("ErrorCode").asText() : "0";
-            String errorMessage = errors.isArray() && !errors.isEmpty() ? errors.get(0).path("ErrorMessage").asText() : "";
+            JsonNode error = errors.path(0);
+            String errorCode = error.path("ErrorCode").asText("");
+            if (errorCode.isBlank()) {
+                throw new IllegalStateException("eZee AddExtraCharge response is missing an error code");
+            }
+            String errorMessage = error.path("ErrorMessage").asText();
             Map<String, String> result = new LinkedHashMap<>();
             if ("0".equals(errorCode)) {
                 result.put("status", "ok");

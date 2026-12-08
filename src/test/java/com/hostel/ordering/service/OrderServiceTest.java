@@ -9,6 +9,8 @@ import com.hostel.ordering.ezee.EzeeClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -20,6 +22,10 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -229,6 +235,21 @@ class OrderServiceTest {
 
         assertEquals("DELIVERED", result.getStatus());
         org.mockito.Mockito.verifyNoInteractions(fcmNotificationService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CHECKED", "checked", " CHECKED "})
+    void updateOrderStatus_rejectsCheckedWithoutSaving(String status) {
+        OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+        lenient().when(orderStatusService.getAllStatuses()).thenReturn(List.of(
+                new com.hostel.ordering.model.OrderStatusConfig("CHECKED", "Checked", "green", false)));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> svc.updateOrderStatus("o1", status, "staff1", null));
+
+        assertEquals("CHECKED is set only by posting a charge", ex.getMessage());
+        verify(orderRepository, never()).save(any());
     }
 
     @Test

@@ -29,6 +29,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 ## Auth
 - Stateless JWT Bearer, CSRF off, roles SUPERADMIN/ADMIN/KITCHEN/HOUSEKEEPING/STAFF (`UserService.ALLOWED_ROLES`; STAFF is legacy, kept on orders+notifications only); hierarchy bean is only `ROLE_SUPERADMIN > ROLE_ADMIN`; login/refresh return hierarchy-expanded roles (`security/`, `SecurityConfig.roleHierarchy`). `JwtUtils` expiry default 3600000 ms; refresh grace default 365 days.
 - Logout sets per-user `User.tokensValidFrom` watermark (model/User.java:34) plus blacklist; refresh does not blacklist the old token (DECISIONS.md).
+- User creation and initial admin registration set `tokensValidFrom` so tokens from a previous account with the same username are rejected.
 - `LoginThrottle`: per-account login guessing. `RateLimitFilter` (60s window, in-memory, max 10000 keys): `POST /orders` 30/min, `POST /auth/login` 10/min; key = JWT user else client IP (X-Forwarded-For trusted only if peer is private/loopback).
 
 ## Collections (@Document)
@@ -38,13 +39,13 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
 
 ## Order idempotency and concurrency
-`Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`; `OrderRepositoryImpl.updateStatusIfVersion` atomically matches `_id` and `version`, increments `version`, and a stale write returns 409 instead of overwriting newer state.
+`Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`; `OrderRepositoryImpl.updateStatusIfVersion` atomically matches `_id` and `version`, increments `version`, and a stale write returns 409 instead of overwriting newer state. The generic status endpoint rejects `CHECKED`. Successful charge posting sets it.
 
 ## eZee charge posting (highest risk)
 - Admin picks occupant by hand: `GET /orders/{id}/ezee-candidates` then `POST /orders/{id}/chargepost`; no auto matching.
 - `OrderRepositoryImpl.claimForChargePost` (:100) atomically claims a DELIVERED order; `OrderService.java:314` calls it.
 - `chargePostStatus`: null | IN_PROGRESS | QUEUED (eZee accepted) | FAILED (model/Order.java:85-91). `VOIDED` is read (OrderService:221) but never set (eZee has no void); the Order.java comment saying cancel reverses to VOIDED is stale.
-- No reply from eZee -> item recorded as `UNCONFIRMED:<id>` (EzeeChargePostService:37,241,264); retry needs admin to acknowledge after folio check. Charges cannot be voided.
+- `AddExtraCharge` confirms success when the first entry in `Errors` or `Error` has `ErrorCode` `0`. An absent or unusable reply records the item as `UNCONFIRMED:<id>` and retry needs admin acknowledgement after checking the folio. Charges cannot be voided.
 - Stale claims: `OrderService.recoverStaleChargePosts` (:408, every 60 s, claim older than 15 min) marks FAILED with `UNCONFIRMED:interrupted`.
 - Posting stops sending after 5 min. `ezee.mock=true` switches `EzeeClient` to `EzeeMockResponses`.
 - Deeper detail: backend AGENTS "eZee PMS integration", workspace skill `backend-ezee-integration`.

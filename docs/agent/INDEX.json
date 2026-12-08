@@ -12,7 +12,7 @@
         "src/main/java/com/hostel/ordering/model/**/*.java",
         "src/main/java/com/hostel/ordering/repository/**/*.java"
       ],
-      "tokens_est": 4501
+      "tokens_est": 4577
     },
     {
       "file": "COMMANDS.md",
@@ -118,7 +118,7 @@
         "docs/agent/**",
         "AGENTS.md"
       ],
-      "tokens_est": 1741
+      "tokens_est": 1800
     },
     {
       "file": "STRUCTURE.md",

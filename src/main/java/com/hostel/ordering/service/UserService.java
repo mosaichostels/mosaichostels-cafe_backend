@@ -94,6 +94,7 @@ public class UserService {
         }
 
         User user = new User(cleanUsername, encoder.encode(password), cleanRoles);
+        user.setTokensValidFrom(System.currentTimeMillis());
         User saved = userRepository.save(user);
         log.info("New user created: {}", saved.getUsername());
         auditService.logAction("USER_CREATED", "Created user: " + saved.getUsername() + " with roles " + saved.getRoles());

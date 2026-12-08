@@ -56,6 +56,19 @@ class UserServiceRulesTest {
     }
 
     @Test
+    void createUser_savesTokenWatermarkAtCreationTime() {
+        when(userRepository.findByUsername("kitchen")).thenReturn(Optional.empty());
+        when(encoder.encode("longenough")).thenReturn("enc");
+        when(userRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        long before = System.currentTimeMillis();
+
+        User saved = userService.createUser("kitchen", "longenough", Set.of("STAFF"));
+
+        assertNotNull(saved.getTokensValidFrom());
+        assertTrue(saved.getTokensValidFrom() >= before && saved.getTokensValidFrom() <= System.currentTimeMillis());
+    }
+
+    @Test
     void normalizesBareSuperAdmin() {
         when(userRepository.findByUsername("boss")).thenReturn(Optional.empty());
         when(encoder.encode("longenough")).thenReturn("enc");

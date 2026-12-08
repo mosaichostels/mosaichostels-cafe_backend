@@ -160,6 +160,7 @@ public class AuthService {
         User existing = userRepository.findByUsername(username).orElse(null);
         if (existing == null) {
             User user = new User(username, encoder.encode(password), Set.of("ROLE_ADMIN"));
+            user.setTokensValidFrom(System.currentTimeMillis());
             userRepository.save(user);
             log.info("Initial admin registered: {}", username);
             auditService.logAction("INITIAL_ADMIN_REGISTERED", "Initial admin registered: " + username);

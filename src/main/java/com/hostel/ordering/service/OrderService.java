@@ -189,6 +189,9 @@ public class OrderService {
         if (status == null || status.isBlank()) {
             throw new IllegalArgumentException("Status cannot be empty");
         }
+        if ("CHECKED".equalsIgnoreCase(status.trim())) {
+            throw new IllegalArgumentException("CHECKED is set only by posting a charge");
+        }
 
         Set<String> validStatuses = orderStatusService.getAllStatuses().stream()
                 .map(OrderStatusConfig::getValue)

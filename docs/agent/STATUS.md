@@ -3,6 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
+- Charge and token audit (2026-12-08): unknown `AddExtraCharge` replies require folio verification, generic status updates reject `CHECKED`, and new users start with a token watermark. `mvn -B -o test`: 324 tests, 0 failures, 0 errors.
 - Housekeeping surface removal (2026-11-22): cleaning-list and schedule controllers, services, repositories, DTOs, tests and the PMS housekeeping family were deleted; `ROLE_HOUSEKEEPING` is no longer an allowed role. Verification: `JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home mvn -B verify` passed (312 tests).
 - Codebase hardening (2026-11-17, merged to `main`): order and cleaning pushes now target registered tokens for users whose current role is allowed; topic subscribe routes were removed. Status writes require `{status, expectedVersion}` and stale clients receive 409. Catalog writes reject blank/oversized text, non-finite/non-positive prices and missing availability. Audit filtering/paging now happens in Mongo with a 1000-row cap. Failed schedule-reminder sends release their claim for retry. Unmapped routes return 404.
 - Retired PMS surface removed: `/pms/reconcile/charges` and the public room-status write route are gone. The read-only rooms route remains because Cleaning Builder uses it; the internal room-status writer remains only for Cleaning List Done.

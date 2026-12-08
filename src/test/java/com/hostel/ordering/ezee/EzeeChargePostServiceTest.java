@@ -4,9 +4,15 @@ import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.OrderItem;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +20,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -22,6 +31,12 @@ class EzeeChargePostServiceTest {
 
     @Mock
     EzeeClient ezeeClient;
+
+    @Mock
+    HttpClient httpClient;
+
+    @Mock
+    HttpResponse<String> httpResponse;
 
     private EzeeChargePostService service;
 
@@ -425,6 +440,42 @@ class EzeeChargePostServiceTest {
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostedItems().contains("UNCONFIRMED:aloo#0"), result.getChargePostedItems().toString());
         assertTrue(result.getChargePostError().contains("folio"), result.getChargePostError());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"unexpected\":true}", "{\"Errors\":[]}", "{\"Error\":[{}]}", "not JSON"})
+    void post_unknownAddExtraChargeResponse_marksOutcomeUnconfirmed(String body) throws Exception {
+        EzeeClient client = spy(clientReturningChargeResponse(body));
+        doReturn(new RoomQueryResult(Map.of("status", "ok"), List.of(occupantRow("8", "1001"))))
+                .when(client).postRoomQuery(any());
+        service = new EzeeChargePostService(client, "FOOD1", "ESSENTIAL1");
+
+        Order result = service.post(orderWithOneItem(), "106");
+
+        assertEquals("FAILED", result.getChargePostStatus());
+        assertEquals(List.of("UNCONFIRMED:aloo#0"), result.getChargePostedItems());
+        assertTrue(result.getChargePostError().contains("no reply from eZee - it may already be on the folio"));
+        verify(httpClient).send(any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"Errors\":[{\"ErrorCode\":\"0\"}],\"Success\":{\"SuccessMsg\":\"x\"}} | ok | x",
+            "{\"Error\":[{\"ErrorCode\":\"101\",\"ErrorMessage\":\"bad\"}]} | error | bad"
+    })
+    void postExtraCharge_parsesKnownResponses(String body, String status, String message) throws Exception {
+        EzeeClient client = clientReturningChargeResponse(body);
+
+        assertEquals(Map.of("status", status, "msg", message),
+                client.postExtraCharge("1001", "8", "FOOD1", "80.00", "2", "Aloo Paratha"));
+    }
+
+    private EzeeClient clientReturningChargeResponse(String body) throws Exception {
+        EzeeClient client = new EzeeClient("http://unused.invalid", "http://unused.invalid", "a", "h", false);
+        ReflectionTestUtils.setField(client, "httpClient", httpClient);
+        when(httpClient.<String>send(any(), any())).thenReturn(httpResponse);
+        when(httpResponse.body()).thenReturn(body);
+        return client;
     }
 
     @Test
