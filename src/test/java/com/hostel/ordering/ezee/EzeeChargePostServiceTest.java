@@ -41,7 +41,7 @@ class EzeeChargePostServiceTest {
     private EzeeChargePostService service;
 
     private Order post(Order order, String room) {
-        return service.post(order, room, null, null, ignored -> {});
+        return service.post(order, room, "8", null, ignored -> {});
     }
 
     private Order sampleOrder() {
@@ -171,11 +171,15 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of()));
 
-        Order result = post(sampleOrder(), "106");
+        Order order = sampleOrder();
+        EzeeChargePostService.SelectedGuestException ex = assertThrows(EzeeChargePostService.SelectedGuestException.class,
+                () -> post(order, "106"));
 
-        assertEquals("FAILED", result.getChargePostStatus());
-        assertEquals("Room not occupied", result.getChargePostError());
-        assertNull(result.getChargePostRequestId());
+        assertEquals("FAILED", order.getChargePostStatus());
+        assertEquals("The selected guest is no longer in room 106. Search again.", ex.getMessage());
+        assertEquals(ex.getMessage(), order.getChargePostError());
+        assertNull(order.getChargePostRequestId());
+        verify(ezeeClient, org.mockito.Mockito.never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -187,10 +191,13 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of()));
 
-        Order result = post(sampleOrder(), "106");
+        Order order = sampleOrder();
+        EzeeChargePostService.SelectedGuestException ex = assertThrows(EzeeChargePostService.SelectedGuestException.class,
+                () -> post(order, "106"));
 
-        assertEquals("FAILED", result.getChargePostStatus());
-        assertEquals("No occupant found for room 106", result.getChargePostError());
+        assertEquals("FAILED", order.getChargePostStatus());
+        assertEquals("The selected guest is no longer in room 106. Search again.", ex.getMessage());
+        assertEquals(ex.getMessage(), order.getChargePostError());
     }
 
     @Test
@@ -246,15 +253,15 @@ class EzeeChargePostServiceTest {
     }
 
     @Test
-    void post_roomHasMultipleOccupantsOnDifferentFolios_marksFailedAsAmbiguous() {
+    void post_selectedFolioHasMultipleReservations_marksFailedAsAmbiguous() {
         service = new EzeeChargePostService(ezeeClient, "FOOD1", "ESSENTIAL1");
 
         Map<String, String> roomqueryResponse = new LinkedHashMap<>();
         roomqueryResponse.put("status", "ok");
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of(
-                        occupantRow("10", "1001"),
-                        occupantRow("11", "1002"))));
+                        occupantRow("8", "1001"),
+                        occupantRow("8", "1002"))));
 
         Order result = post(sampleOrder(), "106");
 
@@ -406,7 +413,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("2002"), eq("9"), eq("FOOD1"), eq("20.00"), eq("4"), any()))
                 .thenReturn(ok);
 
-        Order result = post(order, "107");
+        Order result = service.post(order, "107", "9", null, ignored -> {});
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertNull(result.getChargePostError());
@@ -514,14 +521,14 @@ class EzeeChargePostServiceTest {
         order.setChargePostFolio("8");
         order.setChargePostReservation("1001");
         order.setChargePostedItems(new java.util.ArrayList<>(List.of("aloo#0")));
-        roomHas("9", "2002");
+        roomHas("8", "2002");
 
-        Order result = post(order, "106");
+        EzeeChargePostService.SelectedGuestException ex = assertThrows(EzeeChargePostService.SelectedGuestException.class,
+                () -> post(order, "106"));
 
-        assertEquals("FAILED", result.getChargePostStatus());
-        assertTrue(result.getChargePostError().contains("different reservation"), result.getChargePostError());
-        org.mockito.Mockito.verify(ezeeClient, org.mockito.Mockito.never())
-                .postExtraCharge(any(), any(), any(), any(), any(), any());
+        assertEquals("FAILED", order.getChargePostStatus());
+        assertEquals("The selected guest is no longer in room 106. Search again.", ex.getMessage());
+        verify(ezeeClient, org.mockito.Mockito.never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
 
     @Test

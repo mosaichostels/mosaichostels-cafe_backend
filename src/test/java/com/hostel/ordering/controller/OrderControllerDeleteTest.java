@@ -104,11 +104,11 @@ class OrderControllerDeleteTest {
 
     @Test
     void chargepost_passesTheAcknowledgementFlagToTheService() {
-        when(orderService.postChargeForOrder("o1", "106", null, null, "admin", true)).thenReturn(new com.hostel.ordering.model.Order());
+        when(orderService.postChargeForOrder("o1", "106", "11", null, "admin", true)).thenReturn(new com.hostel.ordering.model.Order());
 
-        controller.postCharge("o1", Map.of("room", "106", "acknowledgeUnconfirmed", "true"), null, authentication);
+        controller.postCharge("o1", Map.of("room", "106", "folio", "11", "acknowledgeUnconfirmed", "true"), null, authentication);
 
-        verify(orderService).postChargeForOrder("o1", "106", null, null, "admin", true);
+        verify(orderService).postChargeForOrder("o1", "106", "11", null, "admin", true);
     }
 
     @Test

@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -199,6 +200,30 @@ class OrderServiceTest {
     }
 
     @Test
+    void chargepost_rejectsOmittedFolioBeforeClaimingOrder() {
+        OrderController controller = new OrderController(chargeService(), auditService, null);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> controller.postCharge("order1", Map.of("room", "106"), "retry-key", null));
+
+        assertEquals("This version of the staff app can't post charges safely. "
+                + "Update the Mosaic staff app to 1.10.5 or newer, or use the web admin.", ex.getMessage());
+        verifyNoInteractions(orderRepository, ezeeChargePostService, ezeeClient, idempotencyService);
+    }
+
+    @Test
+    void chargepost_rejectsBlankFolioBeforeClaimingOrder() {
+        OrderController controller = new OrderController(chargeService(), auditService, null);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> controller.postCharge("order1", Map.of("room", "106", "folio", " "), "retry-key", null));
+
+        assertEquals("This guest has no folio in eZee, so the charge can't be posted. "
+                + "Check the booking in eZee.", ex.getMessage());
+        verifyNoInteractions(orderRepository, ezeeChargePostService, ezeeClient, idempotencyService);
+    }
+
+    @Test
     void chargepost_selectsTheRequestedOccupantInASharedRoom() {
         OrderController controller = chargeControllerWithRealPosting();
         when(ezeeClient.postRoomQuery(any())).thenReturn(occupants("10", "1001", "11", "1002"));
@@ -286,7 +311,7 @@ class OrderServiceTest {
                 });
 
         assertSame(crash, assertThrows(AssertionError.class,
-                () -> controller.postCharge("order1", Map.of("room", "106"), null, null)));
+                () -> controller.postCharge("order1", Map.of("room", "106", "folio", "11"), null, null)));
     }
 
     @Test
@@ -298,7 +323,7 @@ class OrderServiceTest {
         when(orderRepository.save(order)).thenThrow(new OptimisticLockingFailureException("lost claim"));
         when(ezeeClient.postRoomQuery(any())).thenReturn(occupants("11", "1002"));
 
-        assertSame(current, controller.postCharge("order1", Map.of("room", "106"), null, null).getBody());
+        assertSame(current, controller.postCharge("order1", Map.of("room", "106", "folio", "11"), null, null).getBody());
         verify(orderRepository).save(order);
         verify(ezeeClient, never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
@@ -314,7 +339,7 @@ class OrderServiceTest {
         }).thenReturn(order);
 
         assertThrows(org.springframework.dao.DataAccessException.class,
-                () -> controller.postCharge("order1", Map.of("room", "106"), null, null));
+                () -> controller.postCharge("order1", Map.of("room", "106", "folio", "11"), null, null));
         verify(orderRepository).save(order);
         verify(ezeeClient, never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
@@ -382,7 +407,7 @@ class OrderServiceTest {
         existing.setBookingName("Test Guest");
 
         when(orderRepository.claimForChargePost("order1", "106", false)).thenReturn(existing);
-        when(ezeeChargePostService.post(eq(existing), eq("106"), org.mockito.ArgumentMatchers.isNull(),
+        when(ezeeChargePostService.post(eq(existing), eq("106"), eq("11"),
                 org.mockito.ArgumentMatchers.isNull(), any())).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setChargePostStatus("QUEUED");
@@ -391,7 +416,7 @@ class OrderServiceTest {
         });
         when(orderRepository.save(existing)).thenReturn(existing);
 
-        Order result = svc.postChargeForOrder("order1", "106", null, null, "staff1", false);
+        Order result = svc.postChargeForOrder("order1", "106", "11", null, "staff1", false);
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertEquals("CHECKED", result.getStatus());
@@ -473,7 +498,7 @@ class OrderServiceTest {
         existing.setBookingName("Test Guest");
 
         when(orderRepository.claimForChargePost("order1", "106", false)).thenReturn(existing);
-        when(ezeeChargePostService.post(eq(existing), eq("106"), org.mockito.ArgumentMatchers.isNull(),
+        when(ezeeChargePostService.post(eq(existing), eq("106"), eq("11"),
                 org.mockito.ArgumentMatchers.isNull(), any())).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setChargePostStatus("FAILED");
@@ -482,7 +507,7 @@ class OrderServiceTest {
         });
         when(orderRepository.save(existing)).thenReturn(existing);
 
-        Order result = svc.postChargeForOrder("order1", "106", null, null, "staff1", false);
+        Order result = svc.postChargeForOrder("order1", "106", "11", null, "staff1", false);
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("DELIVERED", result.getStatus());
@@ -504,7 +529,7 @@ class OrderServiceTest {
         when(orderRepository.claimForChargePost("order1", "106", false)).thenReturn(null);
         when(orderRepository.findById("order1")).thenReturn(java.util.Optional.of(existing));
 
-        Order result = svc.postChargeForOrder("order1", "106", null, null, "staff1", false);
+        Order result = svc.postChargeForOrder("order1", "106", "11", null, "staff1", false);
 
         // Result should be the existing order without calling eZee
         assertNotNull(result);
@@ -520,7 +545,7 @@ class OrderServiceTest {
 
         when(orderRepository.findById("missing")).thenReturn(java.util.Optional.empty());
 
-        Order result = svc.postChargeForOrder("missing", "106", null, null, "staff1", false);
+        Order result = svc.postChargeForOrder("missing", "106", "11", null, "staff1", false);
 
         assertNull(result);
     }
@@ -557,7 +582,7 @@ class OrderServiceTest {
         when(orderRepository.claimForChargePost("order1", "106", false)).thenReturn(null);
         when(orderRepository.findById("order1")).thenReturn(Optional.of(existing));
 
-        assertThrows(IllegalArgumentException.class, () -> chargeService().postChargeForOrder("order1", "106", null, null, "admin", false));
+        assertThrows(IllegalArgumentException.class, () -> chargeService().postChargeForOrder("order1", "106", "11", null, "admin", false));
         org.mockito.Mockito.verifyNoInteractions(ezeeChargePostService);
     }
 
@@ -572,7 +597,7 @@ class OrderServiceTest {
         when(orderRepository.claimForChargePost("order1", "107", false)).thenReturn(null);
         when(orderRepository.findById("order1")).thenReturn(Optional.of(existing));
 
-        assertThrows(IllegalArgumentException.class, () -> chargeService().postChargeForOrder("order1", "107", null, null, "admin", false));
+        assertThrows(IllegalArgumentException.class, () -> chargeService().postChargeForOrder("order1", "107", "11", null, "admin", false));
         org.mockito.Mockito.verifyNoInteractions(ezeeChargePostService);
     }
 
@@ -583,11 +608,11 @@ class OrderServiceTest {
         existing.setStatus("DELIVERED");
         existing.setChargePostedItems(new ArrayList<>(List.of("a#0")));
         when(orderRepository.claimForChargePost("order1", "106", false)).thenReturn(existing);
-        when(ezeeChargePostService.post(eq(existing), eq("106"), org.mockito.ArgumentMatchers.isNull(),
+        when(ezeeChargePostService.post(eq(existing), eq("106"), eq("11"),
                 org.mockito.ArgumentMatchers.isNull(), any())).thenThrow(new RuntimeException("boom"));
         when(orderRepository.save(existing)).thenReturn(existing);
 
-        Order result = chargeService().postChargeForOrder("order1", "106", null, null, "admin", false);
+        Order result = chargeService().postChargeForOrder("order1", "106", "11", null, "admin", false);
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals(List.of("a#0"), result.getChargePostedItems());
@@ -660,7 +685,7 @@ class OrderServiceTest {
         when(orderRepository.findById("order1")).thenReturn(Optional.of(existing));
 
         assertThrows(com.hostel.ordering.exception.ChargeUnconfirmedException.class,
-                () -> chargeService().postChargeForOrder("order1", "106", null, null, "admin", false));
+                () -> chargeService().postChargeForOrder("order1", "106", "11", null, "admin", false));
         org.mockito.Mockito.verifyNoInteractions(ezeeChargePostService);
     }
 
@@ -670,7 +695,7 @@ class OrderServiceTest {
         existing.setId("order1");
         existing.setStatus("DELIVERED");
         when(orderRepository.claimForChargePost("order1", "106", true)).thenReturn(existing);
-        when(ezeeChargePostService.post(eq(existing), eq("106"), org.mockito.ArgumentMatchers.isNull(),
+        when(ezeeChargePostService.post(eq(existing), eq("106"), eq("11"),
                 org.mockito.ArgumentMatchers.isNull(), any())).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setChargePostStatus("QUEUED");
@@ -678,6 +703,6 @@ class OrderServiceTest {
         });
         when(orderRepository.save(existing)).thenReturn(existing);
 
-        assertEquals("QUEUED", chargeService().postChargeForOrder("order1", "106", null, null, "admin", true).getChargePostStatus());
+        assertEquals("QUEUED", chargeService().postChargeForOrder("order1", "106", "11", null, "admin", true).getChargePostStatus());
     }
 }

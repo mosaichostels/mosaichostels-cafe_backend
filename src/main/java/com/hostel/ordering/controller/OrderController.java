@@ -183,14 +183,17 @@ public class OrderController {
             throw new IllegalArgumentException("Room parameter cannot be null or empty");
         }
 
-        Order cached = checkIdempotencyCache("chargepost:" + id, idempotencyKey, Order.class);
+        String folio = payload.get("folio");
+        Order cached = hasText(folio)
+                ? checkIdempotencyCache("chargepost:" + id, idempotencyKey, Order.class)
+                : null;
         if (cached != null) {
             return ResponseEntity.ok(cached);
         }
 
         String updatedBy = getAuthenticatedUser(authentication);
         boolean acknowledged = "true".equalsIgnoreCase(payload.get("acknowledgeUnconfirmed"));
-        Order result = orderService.postChargeForOrder(id, room, payload.get("folio"), payload.get("reservation"),
+        Order result = orderService.postChargeForOrder(id, room, folio, payload.get("reservation"),
                 updatedBy, acknowledged);
 
         if (result != null) {

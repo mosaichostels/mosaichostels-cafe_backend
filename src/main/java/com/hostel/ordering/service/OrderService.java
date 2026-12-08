@@ -288,9 +288,12 @@ public class OrderService {
     public Order postChargeForOrder(String orderId, String room, String folio, String reservation,
             String updatedBy, boolean acknowledgeUnconfirmed) {
         if (folio == null) {
-            log.warn("Chargepost request for order {} had no chosen folio", orderId);
-        } else if (folio.isBlank()) {
-            throw new IllegalArgumentException("Folio parameter cannot be empty");
+            throw new IllegalArgumentException("This version of the staff app can't post charges safely. "
+                    + "Update the Mosaic staff app to 1.10.5 or newer, or use the web admin.");
+        }
+        if (folio.isBlank()) {
+            throw new IllegalArgumentException("This guest has no folio in eZee, so the charge can't be posted. "
+                    + "Check the booking in eZee.");
         }
         // The claim and progress saves must commit independently of the eZee calls.
         Order order = orderRepository.claimForChargePost(orderId, room, acknowledgeUnconfirmed);
