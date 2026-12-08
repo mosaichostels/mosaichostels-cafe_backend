@@ -5,6 +5,7 @@ import com.hostel.ordering.model.OrderItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -13,13 +14,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-// Given an admin-picked eZee room number, resolves the live folio and posts
-// the order's charge via AddExtraCharge. Mutates and returns the same Order
-// with chargePost* fields set; never throws — every failure path lands in
-// chargePostStatus=FAILED so the caller's request never has to handle an
-// exception, only inspect the returned Order.
+// Resolves the admin's selection against live eZee occupancy and posts the
+// order's charges via AddExtraCharge. The caller checkpoints progress on the claimed order.
 //
 // LIMITATION: eZee's Kiosk Connectivity API (AddExtraCharge) has no void or
 // removal endpoint. Chargepost voids are manual: staff must remove the charge
@@ -31,8 +30,8 @@ public class EzeeChargePostService {
     private static final Logger log = LoggerFactory.getLogger(EzeeChargePostService.class);
 
     /**
-     * Prefix on a chargePostedItems entry whose AddExtraCharge call got no reply: eZee may or may
-     * not have recorded it, and it cannot be voided, so a person must check the folio.
+     * Prefix on a chargePostedItems entry whose AddExtraCharge call is in flight or got no reply.
+     * eZee may have recorded it, so a person must check the folio before retrying.
      */
     public static final String UNCONFIRMED_PREFIX = "UNCONFIRMED:";
 
@@ -81,7 +80,17 @@ public class EzeeChargePostService {
         }
     }
 
-    private RoomFolioResult queryRoomFolio(String room) {
+    public static class SelectedGuestException extends IllegalArgumentException {
+        private SelectedGuestException(String message) {
+            super(message);
+        }
+    }
+
+    private static SelectedGuestException guestNoLongerInRoom(String room) {
+        return new SelectedGuestException("The selected guest is no longer in room " + room + ". Search again.");
+    }
+
+    private RoomFolioResult queryRoomFolio(String room, String chosenFolio, String chosenReservation) {
         try {
             LinkedHashMap<String, String> roomqueryFields = new LinkedHashMap<>();
             roomqueryFields.put("auth", ezeeClient.getAuthCode());
@@ -91,11 +100,24 @@ public class EzeeChargePostService {
             Map<String, String> roomqueryResponse = roomqueryResult.fields();
 
             if (!"ok".equals(roomqueryResponse.get("status"))) {
-                return new RoomFolioResult(roomqueryResponse.getOrDefault("msg", "roomquery failed"));
+                String message = roomqueryResponse.getOrDefault("msg", "roomquery failed");
+                if (chosenFolio != null && ("Room not found".equalsIgnoreCase(message)
+                        || "Room not occupied".equalsIgnoreCase(message))) {
+                    throw guestNoLongerInRoom(room);
+                }
+                return new RoomFolioResult(message);
             }
 
             List<Map<String, String>> occupants = roomqueryResult.rows();
-            if (occupants.isEmpty()) {
+            if (chosenFolio != null) {
+                occupants = occupants.stream()
+                        .filter(row -> chosenFolio.equals(row.get("masterfolio")))
+                        .filter(row -> chosenReservation == null || chosenReservation.equals(row.get("resno")))
+                        .toList();
+                if (occupants.isEmpty()) {
+                    throw guestNoLongerInRoom(room);
+                }
+            } else if (occupants.isEmpty()) {
                 return new RoomFolioResult("No occupant found for room " + room);
             }
 
@@ -114,18 +136,21 @@ public class EzeeChargePostService {
                 return new RoomFolioResult("eZee did not return a reservation number for room " + room);
             }
             return new RoomFolioResult(folios.iterator().next(), resnos.iterator().next());
+        } catch (SelectedGuestException e) {
+            throw e;
         } catch (Exception e) {
             return new RoomFolioResult("roomquery exception: " + e.getMessage());
         }
     }
 
-    public Order post(Order order, String room) {
+    public Order post(Order order, String room, String chosenFolio, String chosenReservation,
+            Consumer<Order> saveProgress) {
         if ("QUEUED".equals(order.getChargePostStatus())) {
             log.warn("post() called on order {} that already has a QUEUED chargepost — ignoring", order.getId());
             return order;
         }
 
-        long startedAt = System.currentTimeMillis();
+        long startedAt = order.getChargePostAt() != null ? order.getChargePostAt() : System.currentTimeMillis();
         order.setChargePostAt(startedAt);
 
         if (order.getTotalAmount() == null) {
@@ -138,14 +163,24 @@ public class EzeeChargePostService {
         List<String> postedItems = order.getChargePostedItems() != null
                 ? new ArrayList<>(order.getChargePostedItems())
                 : new ArrayList<>();
-        // The claim only lets an order carrying UNCONFIRMED entries through when the admin has
-        // acknowledged them, so by the time we are here they are cleared to be retried.
-        List<String> priorEntries = new ArrayList<>(postedItems);
-        boolean priorAttempt = !priorEntries.isEmpty();
-        postedItems.removeIf(i -> i.startsWith(UNCONFIRMED_PREFIX));
-
+        // The claim requires acknowledgement before retrying any UNCONFIRMED entry.
+        // Keep each marker until that line has a definite outcome, including during other sends.
+        boolean pinned = !postedItems.isEmpty() && order.getChargePostFolio() != null;
+        String reservation = chosenReservation;
         try {
-            RoomFolioResult folioResult = queryRoomFolio(room);
+            if (chosenFolio != null && pinned) {
+                String recordedReservation = order.getChargePostReservation();
+                if (!chosenFolio.equals(order.getChargePostFolio())
+                        || (recordedReservation != null && reservation != null
+                        && !recordedReservation.equals(reservation))) {
+                    throw new SelectedGuestException("An earlier charge attempt used a different folio or reservation. "
+                            + "Select the original guest.");
+                }
+                if (recordedReservation != null) {
+                    reservation = recordedReservation;
+                }
+            }
+            RoomFolioResult folioResult = queryRoomFolio(room, chosenFolio, reservation);
             if (!folioResult.isSuccess()) {
                 return markFailed(order, folioResult.error);
             }
@@ -154,10 +189,9 @@ public class EzeeChargePostService {
 
             // A room number is not a guest: if the occupant changed since the first attempt, the
             // earlier items sit on one folio and the rest would land on a stranger's.
-            if (priorAttempt && order.getChargePostFolio() != null
+            if (pinned
                     && (!folio.equals(order.getChargePostFolio())
                     || (order.getChargePostReservation() != null && !resno.equals(order.getChargePostReservation())))) {
-                order.setChargePostedItems(priorEntries);
                 return markFailed(order, "Room " + room + " now belongs to a different reservation than the earlier "
                         + "attempt (folio " + order.getChargePostFolio() + "). Part of this charge is already on "
                         + "that folio - settle it manually in eZee.");
@@ -166,6 +200,7 @@ public class EzeeChargePostService {
             order.setChargePostRoom(room);
             order.setChargePostFolio(folio);
             order.setChargePostReservation(resno);
+            order.setChargePostedItems(postedItems);
 
             // Guest cart mixes menu items and essentials in one order — each type
             // posts to its own pre-configured eZee extra-charge item. Post each
@@ -232,57 +267,44 @@ public class EzeeChargePostService {
                             ? item.getMenuItemName()
                             : "Item";
 
-                    // Retry logic: if postExtraCharge fails with folio/occupant/room error,
-                    // re-query once and retry. Max 1 retry to avoid loops.
-                    String currentFolio = folio;
-                    String currentResno = resno;
-                    Map<String, String> response = sendCharge(currentResno, currentFolio, chargeId, amount, qty, comment);
+                    Map<String, String> response = postLine(order, postedItems, itemId, chargeId,
+                            amount, qty, comment, startedAt, saveProgress);
+                    if (response != null && !"ok".equals(response.get("status"))) {
+                        String error = response.getOrDefault("msg", "eZee returned an error").toLowerCase(Locale.ROOT);
+                        if (error.contains("occupant") || error.contains("folio") || error.contains("room")) {
+                            log.warn("postExtraCharge failed with folio error for order {} item {}, re-querying room",
+                                    order.getId(), itemId);
+                            RoomFolioResult retry = chosenFolio != null
+                                    ? queryRoomFolio(room, folio, resno) : queryRoomFolio(room, null, null);
+                            if (!retry.isSuccess()) {
+                                errors.add(item.getMenuItemName() + ": Failed to retry: " + retry.error);
+                                continue;
+                            }
+                            if ((pinned || postedItems.stream().anyMatch(i -> !i.startsWith(UNCONFIRMED_PREFIX)))
+                                    && (!folio.equals(retry.folio) || !resno.equals(retry.resno))) {
+                                errors.add(item.getMenuItemName() + ": the room's reservation changed mid-post - settle manually in eZee");
+                                continue;
+                            }
+                            folio = retry.folio;
+                            resno = retry.resno;
+                            order.setChargePostFolio(folio);
+                            order.setChargePostReservation(resno);
+                            response = postLine(order, postedItems, itemId, chargeId,
+                                    amount, qty, comment, startedAt, saveProgress);
+                        }
+                    }
+
                     if (response == null) {
-                        postedItems.add(UNCONFIRMED_PREFIX + itemId);
                         errors.add(item.getMenuItemName() + ": no reply from eZee - it may already be on the folio");
                         unconfirmed = true;
                         break outer;
                     }
-
                     if (!"ok".equals(response.get("status"))) {
-                        String errorMsg = response.getOrDefault("msg", "eZee returned an error");
-                        if (errorMsg.toLowerCase().contains("occupant") || errorMsg.toLowerCase().contains("folio") || errorMsg.toLowerCase().contains("room")) {
-                            log.warn("postExtraCharge failed with folio error for order {} item {}, retrying with fresh roomquery", order.getId(), itemId);
-                            RoomFolioResult retryFolioResult = queryRoomFolio(room);
-                            if (retryFolioResult.isSuccess()
-                                    && !postedItems.isEmpty()
-                                    && (!retryFolioResult.folio.equals(folio) || !retryFolioResult.resno.equals(resno))) {
-                                // Part of the order is already on the first folio; do not split it.
-                                errors.add(item.getMenuItemName() + ": the room's reservation changed mid-post - settle manually in eZee");
-                            } else if (retryFolioResult.isSuccess()) {
-                                currentFolio = retryFolioResult.folio;
-                                currentResno = retryFolioResult.resno;
-                                order.setChargePostFolio(currentFolio);
-                                order.setChargePostReservation(currentResno);
-                                response = sendCharge(currentResno, currentFolio, chargeId, amount, qty, comment);
-                                if (response == null) {
-                                    postedItems.add(UNCONFIRMED_PREFIX + itemId);
-                                    errors.add(item.getMenuItemName() + ": no reply from eZee - it may already be on the folio");
-                                    unconfirmed = true;
-                                    break outer;
-                                }
-                                if ("ok".equals(response.get("status"))) {
-                                    postedItems.add(itemId);
-                                } else {
-                                    errors.add(item.getMenuItemName() + ": " + response.getOrDefault("msg", "eZee returned an error after retry"));
-                                }
-                            } else {
-                                errors.add(item.getMenuItemName() + ": Failed to retry: " + retryFolioResult.error);
-                            }
-                        } else {
-                            errors.add(item.getMenuItemName() + ": " + errorMsg);
-                        }
-                    } else {
-                        postedItems.add(itemId);
+                        errors.add(item.getMenuItemName() + ": " + response.getOrDefault("msg", "eZee returned an error"));
                     }
                 }
             }
-            order.setChargePostedItems(postedItems);
+            postedItems.remove(UNCONFIRMED_PREFIX + "interrupted");
 
             if (errors.isEmpty()) {
                 order.setChargePostStatus("QUEUED");
@@ -301,16 +323,38 @@ public class EzeeChargePostService {
             // before marking FAILED, once eZee exposes a void API for AddExtraCharge
             // (it currently doesn't).
             return markFailed(order, String.join("; ", errors));
+        } catch (SelectedGuestException e) {
+            markFailed(order, e.getMessage());
+            throw e;
+        } catch (DataAccessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Chargepost threw for order {}", order.getId(), e);
-            // Never lose an unconfirmed marker: it is what stops a retry without a folio check.
-            for (String entry : priorEntries) {
-                if (entry.startsWith(UNCONFIRMED_PREFIX) && !postedItems.contains(entry)) postedItems.add(entry);
-            }
-            order.setChargePostedItems(postedItems);
             return markFailed(order, "Could not confirm the result with eZee (" + e.getMessage()
                     + "). Check the guest's folio in eZee before retrying.");
         }
+    }
+
+    private Map<String, String> postLine(Order order, List<String> postedItems, String itemId,
+            String chargeId, String amount, String qty, String comment, long startedAt, Consumer<Order> saveProgress) {
+        String marker = UNCONFIRMED_PREFIX + itemId;
+        if (!postedItems.contains(marker)) {
+            postedItems.add(marker);
+        }
+        saveProgress.accept(order);
+
+        // A slow checkpoint or a fresh room query can use up the budget before the send.
+        Map<String, String> response = System.currentTimeMillis() - startedAt > postBudgetMs
+                ? Map.of("status", "error", "msg", "Ran out of the post's time budget before sending")
+                : sendCharge(order.getChargePostReservation(), order.getChargePostFolio(), chargeId, amount, qty, comment);
+        if (response != null) {
+            postedItems.remove(marker);
+            if ("ok".equals(response.get("status"))) {
+                postedItems.add(itemId);
+            }
+            saveProgress.accept(order);
+        }
+        return response;
     }
 
     // null = the request got no usable reply (timeout, dropped connection): the charge may or may

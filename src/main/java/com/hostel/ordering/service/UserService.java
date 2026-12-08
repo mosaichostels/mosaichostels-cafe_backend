@@ -3,6 +3,10 @@ package com.hostel.ordering.service;
 import com.hostel.ordering.model.User;
 import com.hostel.ordering.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
@@ -16,6 +20,9 @@ public class UserService {
 
     @Autowired
     UserRepository userRepository;
+
+    @Autowired
+    MongoTemplate mongoTemplate;
 
     @Autowired
     PasswordEncoder encoder;
@@ -169,11 +176,13 @@ public class UserService {
     }
 
     public User updateFcmTokenByUsername(String username, String fcmToken) {
+        if (mongoTemplate.updateFirst(Query.query(Criteria.where("username").is(username)),
+                new Update().set("fcmToken", fcmToken), User.class).getMatchedCount() == 0) {
+            throw new IllegalArgumentException("User not found!");
+        }
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("User not found!"));
-        user.setFcmToken(fcmToken);
-        User saved = userRepository.save(user);
-        log.info("FCM token updated for user: {}", saved.getUsername());
-        return saved;
+        log.info("FCM token updated for user: {}", username);
+        return user;
     }
 }

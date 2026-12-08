@@ -9,12 +9,14 @@ import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OrderRepositoryCustom.SearchCriteria;
 import com.hostel.ordering.repository.OtherEssentialRepository;
 import com.hostel.ordering.ezee.EzeeChargePostService;
+import com.hostel.ordering.ezee.EzeeChargePostService.SelectedGuestException;
 import com.hostel.ordering.ezee.EzeeClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -186,6 +188,11 @@ public class OrderService {
     }
 
     public Order updateOrderStatus(String id, String status, String updatedBy, Long expectedVersion) {
+        Optional<Order> existing = orderRepository.findById(id);
+        if (existing.filter(order -> "CHECKED".equalsIgnoreCase(order.getStatus())).isPresent()) {
+            throw new IllegalArgumentException("This order was charged to the guest's eZee folio, so its status can't be changed here. "
+                    + "Remove the charge in eZee first.");
+        }
         if (status == null || status.isBlank()) {
             throw new IllegalArgumentException("Status cannot be empty");
         }
@@ -201,7 +208,7 @@ public class OrderService {
             throw new IllegalArgumentException("Invalid status: " + status + ". Valid statuses: " + validStatuses);
         }
 
-        return orderRepository.findById(id)
+        return existing
                 .map(order -> {
                     if (expectedVersion != null && !expectedVersion.equals(order.getVersion())) {
                         throw new com.hostel.ordering.exception.StaleOrderException();
@@ -278,11 +285,14 @@ public class OrderService {
         return deletable.size();
     }
 
-    @Transactional
-    public Order postChargeForOrder(String orderId, String room, String updatedBy, boolean acknowledgeUnconfirmed) {
-        // Atomically claim the order for chargepost before calling eZee.
-        // Known ceiling: if JVM dies between claiming and saving, order is stranded in IN_PROGRESS
-        // state with no automatic recovery — this is safe (no double charge) but needs manual reset.
+    public Order postChargeForOrder(String orderId, String room, String folio, String reservation,
+            String updatedBy, boolean acknowledgeUnconfirmed) {
+        if (folio == null) {
+            log.warn("Chargepost request for order {} had no chosen folio", orderId);
+        } else if (folio.isBlank()) {
+            throw new IllegalArgumentException("Folio parameter cannot be empty");
+        }
+        // The claim and progress saves must commit independently of the eZee calls.
         Order order = orderRepository.claimForChargePost(orderId, room, acknowledgeUnconfirmed);
         if (order == null) {
             Order conflict = orderRepository.findById(orderId).orElse(null);
@@ -319,8 +329,18 @@ public class OrderService {
         }
 
         Order result;
+        SelectedGuestException selectionError = null;
         try {
-            result = ezeeChargePostService.post(order, room);
+            result = ezeeChargePostService.post(order, room, folio, reservation, this::saveChargePostProgress);
+        } catch (SelectedGuestException e) {
+            selectionError = e;
+            result = order;
+        } catch (OptimisticLockingFailureException e) {
+            log.warn("Chargepost lost its claim for order {}", orderId);
+            return orderRepository.findById(orderId).orElse(null);
+        } catch (DataAccessException e) {
+            // Leave the last persisted progress for recovery when a checkpoint write fails.
+            throw e;
         } catch (Exception e) {
             log.error("Chargepost threw exception for order {}", orderId, e);
             // Whatever was already posted stays recorded: eZee cannot void it, so a retry has to
@@ -363,7 +383,22 @@ public class OrderService {
             auditService.logAction("ORDER_CHARGEPOST_FAILED", "Chargepost failed for " + saved.getBookingName() + ": " + saved.getChargePostError());
         }
 
+        if (selectionError != null) {
+            throw selectionError;
+        }
         return saved;
+    }
+
+    private void saveChargePostProgress(Order order) {
+        try {
+            // Spring Data checks and advances Order.version on each save.
+            orderRepository.save(order);
+        } catch (DataAccessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // A failed save may have advanced the in-memory version. Do not save it again.
+            throw new DataAccessResourceFailureException("Could not checkpoint charge posting", e);
+        }
     }
 
     // Longer than any post can run: EzeeChargePostService stops sending after 5 minutes, and its
@@ -381,12 +416,19 @@ public class OrderService {
         for (Order order : orderRepository.findStaleChargePosts(System.currentTimeMillis() - STALE_CLAIM_MS)) {
             List<String> items = order.getChargePostedItems() != null
                     ? new ArrayList<>(order.getChargePostedItems()) : new ArrayList<>();
-            items.add(EzeeChargePostService.UNCONFIRMED_PREFIX + "interrupted");
+            if (items.stream().noneMatch(i -> i.startsWith(EzeeChargePostService.UNCONFIRMED_PREFIX))) {
+                items.add(EzeeChargePostService.UNCONFIRMED_PREFIX + "interrupted");
+            }
             order.setChargePostedItems(items);
             order.setChargePostStatus("FAILED");
             order.setChargePostError("The posting was interrupted before it finished. Check the guest's folio in eZee"
                     + " before posting again.");
-            orderRepository.save(order);
+            try {
+                orderRepository.save(order);
+            } catch (OptimisticLockingFailureException e) {
+                log.warn("Chargepost progress changed during recovery for order {}", order.getId());
+                continue;
+            }
             auditService.logAction("ORDER_CHARGEPOST_INTERRUPTED", "Charge post for order " + order.getId()
                     + " was interrupted; marked FAILED pending a folio check");
         }

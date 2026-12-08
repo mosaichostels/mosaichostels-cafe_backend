@@ -28,7 +28,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 
 ## Auth
 - Stateless JWT Bearer, CSRF off, roles SUPERADMIN/ADMIN/KITCHEN/HOUSEKEEPING/STAFF (`UserService.ALLOWED_ROLES`; STAFF is legacy, kept on orders+notifications only); hierarchy bean is only `ROLE_SUPERADMIN > ROLE_ADMIN`; login/refresh return hierarchy-expanded roles (`security/`, `SecurityConfig.roleHierarchy`). `JwtUtils` expiry default 3600000 ms; refresh grace default 365 days.
-- Logout sets per-user `User.tokensValidFrom` watermark (model/User.java:34) plus blacklist; refresh does not blacklist the old token (DECISIONS.md).
+- Logout blacklists the token and raises `User.tokensValidFrom` with MongoDB `$max`. FCM registration uses `$set` on `fcmToken`. Both update one field by username. Refresh leaves the old token valid until expiry (DECISIONS.md).
 - User creation and initial admin registration set `tokensValidFrom` so tokens from a previous account with the same username are rejected.
 - `LoginThrottle`: per-account login guessing. `RateLimitFilter` (60s window, in-memory, max 10000 keys): `POST /orders` 30/min, `POST /auth/login` 10/min; key = JWT user else client IP (X-Forwarded-For trusted only if peer is private/loopback).
 
@@ -39,16 +39,16 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
 
 ## Order idempotency and concurrency
-`Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`; `OrderRepositoryImpl.updateStatusIfVersion` atomically matches `_id` and `version`, increments `version`, and a stale write returns 409 instead of overwriting newer state. The generic status endpoint rejects `CHECKED`. Successful charge posting sets it.
+`Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`, and Mongo saves use `Order.version` to guard concurrent writes. Only successful charge posting sets `CHECKED`. The status endpoint locks a `CHECKED` order against all status changes, including cancellation. Charge removal is manual in eZee.
 
 ## eZee charge posting (highest risk)
-- Admin picks occupant by hand: `GET /orders/{id}/ezee-candidates` then `POST /orders/{id}/chargepost`; no auto matching.
-- `OrderRepositoryImpl.claimForChargePost` (:100) atomically claims a DELIVERED order; `OrderService.java:314` calls it.
-- `chargePostStatus`: null | IN_PROGRESS | QUEUED (eZee accepted) | FAILED (model/Order.java:85-91). `VOIDED` is read (OrderService:221) but never set (eZee has no void); the Order.java comment saying cancel reverses to VOIDED is stale.
-- `AddExtraCharge` confirms success when the first entry in `Errors` or `Error` has `ErrorCode` `0`. An absent or unusable reply records the item as `UNCONFIRMED:<id>` and retry needs admin acknowledgement after checking the folio. Charges cannot be voided.
-- Stale claims: `OrderService.recoverStaleChargePosts` (:408, every 60 s, claim older than 15 min) marks FAILED with `UNCONFIRMED:interrupted`.
-- Posting stops sending after 5 min. `ezee.mock=true` switches `EzeeClient` to `EzeeMockResponses`.
-- Deeper detail: backend AGENTS "eZee PMS integration", workspace skill `backend-ezee-integration`.
+
+- The admin picks an occupant from `GET /orders/{id}/ezee-candidates`. `POST /orders/{id}/chargepost` accepts `room`, `folio` (row `masterfolio`), optional `reservation` (row `resno`), and `acknowledgeUnconfirmed`. A fresh `roomquery` must find the selected folio and, when supplied, reservation. If the live response lacks the selected occupant, the API returns HTTP 400 and asks the admin to search again. A request without `folio` logs a warning and uses legacy room resolution. The guest-entered booking name plays no part in matching.
+- `OrderRepositoryImpl.claimForChargePost` atomically claims a `DELIVERED` order. Charge state is null | IN_PROGRESS | QUEUED (eZee accepted) | FAILED. A folio error can trigger one fresh room query. An explicit selection stays on the resolved folio and reservation. A retry with earlier charge progress stays on its recorded destination.
+- Before each `AddExtraCharge` send, a versioned Mongo save records the destination and `UNCONFIRMED:<id>`. A success response replaces the marker with the plain item ID. A definitive rejection clears that line's marker, and an unusable reply leaves it in place. Confirmed lines are skipped on retry.
+- A claim older than 15 minutes becomes `FAILED` through versioned recovery. Recovery preserves existing item markers and uses `UNCONFIRMED:interrupted` when there is no line marker. An unconfirmed retry requires admin acknowledgement after checking the original folio (HTTP 409 until acknowledged).
+- `AddExtraCharge` confirms success when the first entry in `Errors` or `Error` has `ErrorCode` `0`. Posting sends within a five-minute budget. `ezee.mock=true` switches `EzeeClient` to `EzeeMockResponses`.
+- Deeper detail lives in backend AGENTS and the workspace skill `backend-ezee-integration`.
 
 ## Hub eZee calls (`pms/`)
 - Flow: `hub service -> PmsCache (single-flight, stale-while-error) -> EzeeGateway (json()/text()) -> PmsRateLimiter -> PmsTransport`. Gateway routes by `EzeeFamily`, throws `PmsException` subclasses before any I/O when `pms.enabled=false`, caps body size, applies one 15 s exchange deadline, maps eZee's HTTP-200 error bodies (auth 611/301/303/602/612/614/121; not enabled 201/302; 210/"no data" = empty), never logs bodies or credentials.

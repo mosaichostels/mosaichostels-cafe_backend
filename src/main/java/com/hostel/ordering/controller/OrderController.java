@@ -190,7 +190,8 @@ public class OrderController {
 
         String updatedBy = getAuthenticatedUser(authentication);
         boolean acknowledged = "true".equalsIgnoreCase(payload.get("acknowledgeUnconfirmed"));
-        Order result = orderService.postChargeForOrder(id, room, updatedBy, acknowledged);
+        Order result = orderService.postChargeForOrder(id, room, payload.get("folio"), payload.get("reservation"),
+                updatedBy, acknowledged);
 
         if (result != null) {
             cacheIdempotencyIfPresent("chargepost:" + id, idempotencyKey, result);

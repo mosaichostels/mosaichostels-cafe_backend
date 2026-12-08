@@ -40,6 +40,10 @@ class EzeeChargePostServiceTest {
 
     private EzeeChargePostService service;
 
+    private Order post(Order order, String room) {
+        return service.post(order, room, null, null, ignored -> {});
+    }
+
     private Order sampleOrder() {
         Order order = new Order();
         order.setId("order123");
@@ -85,7 +89,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("FOOD1"), eq("80.00"), eq("2"), any()))
                 .thenReturn(extraChargeResponse);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertEquals("106", result.getChargePostRoom());
@@ -126,7 +130,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("ESSENTIAL1"), eq("90.00"), eq("1"), any()))
                 .thenReturn(ok);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertNull(result.getChargePostError());
@@ -151,7 +155,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of(occupantRow("8", "1001"))));
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostError().contains("Essential charge id not configured"));
@@ -167,7 +171,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of()));
 
-        Order result = service.post(sampleOrder(), "106");
+        Order result = post(sampleOrder(), "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("Room not occupied", result.getChargePostError());
@@ -183,7 +187,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postRoomQuery(any()))
                 .thenReturn(new RoomQueryResult(roomqueryResponse, List.of()));
 
-        Order result = service.post(sampleOrder(), "106");
+        Order result = post(sampleOrder(), "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("No occupant found for room 106", result.getChargePostError());
@@ -204,7 +208,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("FOOD1"), eq("80.00"), eq("2"), any()))
                 .thenReturn(extraChargeResponse);
 
-        Order result = service.post(sampleOrder(), "106");
+        Order result = post(sampleOrder(), "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("Aloo Paratha: Charge Id is missing for booking 1001", result.getChargePostError());
@@ -218,7 +222,7 @@ class EzeeChargePostServiceTest {
         Order order = sampleOrder();
         order.setTotalAmount(null);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("Order has no total amount", result.getChargePostError());
@@ -233,7 +237,7 @@ class EzeeChargePostServiceTest {
         order.setChargePostStatus("QUEUED");
         order.setChargePostRequestId("2805");
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertSame(order, result);
         assertEquals("QUEUED", result.getChargePostStatus());
@@ -252,7 +256,7 @@ class EzeeChargePostServiceTest {
                         occupantRow("10", "1001"),
                         occupantRow("11", "1002"))));
 
-        Order result = service.post(sampleOrder(), "106");
+        Order result = post(sampleOrder(), "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostError().contains("multiple occupants"));
@@ -288,7 +292,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("ESSENTIAL1"), eq("90.00"), eq("1"), any()))
                 .thenReturn(ok);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertTrue(result.getChargePostedItems().containsAll(List.of("item-aloo-paratha#0", "item-toothbrush#1")));
@@ -346,7 +350,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("FOOD1"), eq("50.00"), eq("3"), any()))
                 .thenReturn(extraChargeResponse);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertEquals("106", result.getChargePostRoom());
@@ -402,7 +406,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(eq("2002"), eq("9"), eq("FOOD1"), eq("20.00"), eq("4"), any()))
                 .thenReturn(ok);
 
-        Order result = service.post(order, "107");
+        Order result = post(order, "107");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertNull(result.getChargePostError());
@@ -435,7 +439,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("timeout"));
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostedItems().contains("UNCONFIRMED:aloo#0"), result.getChargePostedItems().toString());
@@ -450,7 +454,7 @@ class EzeeChargePostServiceTest {
                 .when(client).postRoomQuery(any());
         service = new EzeeChargePostService(client, "FOOD1", "ESSENTIAL1");
 
-        Order result = service.post(orderWithOneItem(), "106");
+        Order result = post(orderWithOneItem(), "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals(List.of("UNCONFIRMED:aloo#0"), result.getChargePostedItems());
@@ -490,7 +494,7 @@ class EzeeChargePostServiceTest {
         ok.put("status", "ok");
         when(ezeeClient.postExtraCharge(any(), any(), any(), any(), any(), any())).thenReturn(ok);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertEquals(List.of("aloo#0"), result.getChargePostedItems());
@@ -512,7 +516,7 @@ class EzeeChargePostServiceTest {
         order.setChargePostedItems(new java.util.ArrayList<>(List.of("aloo#0")));
         roomHas("9", "2002");
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostError().contains("different reservation"), result.getChargePostError());
@@ -529,7 +533,7 @@ class EzeeChargePostServiceTest {
         ok.put("status", "ok");
         when(ezeeClient.postExtraCharge(any(), any(), any(), any(), any(), any())).thenReturn(ok);
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("1001", result.getChargePostReservation());
     }
@@ -543,7 +547,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new NullPointerException("empty body"));
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostedItems().contains("UNCONFIRMED:aloo#0"), result.getChargePostedItems().toString());
@@ -560,7 +564,7 @@ class EzeeChargePostServiceTest {
         when(ezeeClient.postExtraCharge(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("boom"));
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertTrue(result.getChargePostedItems().stream().anyMatch(i -> i.startsWith("UNCONFIRMED:")),
                 result.getChargePostedItems().toString());
@@ -573,7 +577,7 @@ class EzeeChargePostServiceTest {
         Order order = orderWithOneItem();
         roomHas("8", "1001");
 
-        Order result = service.post(order, "106");
+        Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertTrue(result.getChargePostError().contains("time budget"), result.getChargePostError());

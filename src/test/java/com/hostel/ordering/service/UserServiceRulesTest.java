@@ -1,12 +1,18 @@
 package com.hostel.ordering.service;
 
 import com.hostel.ordering.model.User;
+import com.mongodb.client.result.UpdateResult;
+import org.bson.Document;
 import com.hostel.ordering.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
@@ -16,6 +22,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,7 +34,27 @@ class UserServiceRulesTest {
     @Mock UserRepository userRepository;
     @Mock AuditService auditService;
     @Mock PasswordEncoder encoder;
+    @Mock MongoTemplate mongoTemplate;
     @InjectMocks UserService userService;
+
+    @Test
+    void updateFcmTokenByUsername_setsOnlyFcmToken() {
+        User current = user("1", "alice", "ROLE_ADMIN");
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(current));
+        lenient().when(userRepository.save(current)).thenReturn(current);
+        lenient().when(mongoTemplate.updateFirst(any(Query.class), any(Update.class), eq(User.class)))
+                .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+
+        assertSame(current, userService.updateFcmTokenByUsername("alice", "device-token"));
+
+        ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).updateFirst(query.capture(), update.capture(), eq(User.class));
+        assertEquals(new Document("username", "alice"), query.getValue().getQueryObject());
+        assertEquals(new Document("$set", new Document("fcmToken", "device-token")),
+                update.getValue().getUpdateObject());
+        verify(userRepository, never()).save(any());
+    }
 
     private User user(String id, String name, String... roles) {
         User u = new User(name, "hash", Set.of(roles));

@@ -4,6 +4,10 @@ import com.hostel.ordering.model.User;
 import com.hostel.ordering.repository.UserRepository;
 import com.hostel.ordering.security.JwtUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -30,6 +34,9 @@ public class AuthService {
 
     @Autowired
     UserRepository userRepository;
+
+    @Autowired
+    MongoTemplate mongoTemplate;
 
     @Autowired
     PasswordEncoder encoder;
@@ -144,10 +151,8 @@ public class AuthService {
         try {
             String username = jwtUtils.getUserNameFromExpiredToken(token);
             jwtUtils.blacklistToken(token);
-            userRepository.findByUsername(username).ifPresent(user -> {
-                user.setTokensValidFrom(System.currentTimeMillis());
-                userRepository.save(user);
-            });
+            mongoTemplate.updateFirst(Query.query(Criteria.where("username").is(username)),
+                    new Update().max("tokensValidFrom", System.currentTimeMillis()), User.class);
             log.info("User {} logged out successfully", username);
             auditService.logAction("LOGOUT_SUCCESS", "User logged out: " + username);
         } catch (Exception e) {

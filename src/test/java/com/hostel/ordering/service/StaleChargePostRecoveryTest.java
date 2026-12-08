@@ -14,6 +14,28 @@ import static org.mockito.Mockito.*;
 class StaleChargePostRecoveryTest {
 
     @Test
+    void recoveryPreservesTheRecordedDestinationAndExactInFlightLine() {
+        OrderRepository repo = mock(OrderRepository.class);
+        AuditService audit = mock(AuditService.class);
+        Order stuck = new Order();
+        stuck.setId("o1");
+        stuck.setChargePostStatus("IN_PROGRESS");
+        stuck.setChargePostFolio("11");
+        stuck.setChargePostReservation("1002");
+        stuck.setChargePostedItems(List.of("a#0", "UNCONFIRMED:b#1"));
+        when(repo.findStaleChargePosts(anyLong())).thenReturn(List.of(stuck));
+        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null);
+
+        svc.recoverStaleChargePosts();
+
+        assertEquals("FAILED", stuck.getChargePostStatus());
+        assertEquals("11", stuck.getChargePostFolio());
+        assertEquals("1002", stuck.getChargePostReservation());
+        assertEquals(List.of("a#0", "UNCONFIRMED:b#1"), stuck.getChargePostedItems());
+        verify(repo).save(stuck);
+    }
+
+    @Test
     void anOrderStuckInProgressBecomesUnconfirmedFailedInsteadOfDeadEnd() {
         OrderRepository repo = mock(OrderRepository.class);
         AuditService audit = mock(AuditService.class);

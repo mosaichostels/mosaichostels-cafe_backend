@@ -3,12 +3,16 @@ package com.hostel.ordering.service;
 import com.hostel.ordering.model.User;
 import com.hostel.ordering.repository.UserRepository;
 import com.hostel.ordering.security.JwtUtils;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -24,7 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -44,6 +50,9 @@ class AuthServiceRevocationTest {
     @Mock
     PasswordEncoder encoder;
 
+    @Mock
+    MongoTemplate mongoTemplate;
+
     AuthService authService;
     JwtUtils jwtUtils;
     String token;
@@ -58,6 +67,7 @@ class AuthServiceRevocationTest {
 
         authService = new AuthService();
         authService.userRepository = userRepository;
+        authService.mongoTemplate = mongoTemplate;
         authService.auditService = auditService;
         authService.jwtUtils = jwtUtils;
         authService.roleHierarchy = com.hostel.ordering.config.SecurityConfig.roleHierarchy();
@@ -69,6 +79,23 @@ class AuthServiceRevocationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_STAFF")));
         token = jwtUtils.generateJwtToken(authentication);
         issuedAt = jwtUtils.getIssuedAtMillisFromToken(token);
+    }
+
+    @Test
+    void logout_raisesOnlyTheTokenWatermark() {
+        long before = System.currentTimeMillis();
+
+        authService.logout(token);
+
+        ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).updateFirst(query.capture(), update.capture(), eq(User.class));
+        assertEquals(new Document("username", "alice"), query.getValue().getQueryObject());
+        Document changes = update.getValue().getUpdateObject();
+        long watermark = changes.get("$max", Document.class).getLong("tokensValidFrom");
+        assertEquals(new Document("$max", new Document("tokensValidFrom", watermark)), changes);
+        assertTrue(watermark >= before && watermark <= System.currentTimeMillis());
+        verifyNoInteractions(userRepository);
     }
 
     @Test

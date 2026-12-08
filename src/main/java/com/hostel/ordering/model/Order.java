@@ -82,12 +82,8 @@ public class Order {
     public Long getVersion() { return version; }
     public void setVersion(Long version) { this.version = version; }
 
-    // eZee chargepost outcome — set only when an admin posts via
-    // POST /orders/{id}/chargepost, reversed to VOIDED on cancel.
-    // Null status = never posted. "QUEUED" = eZee accepted it (status=ok).
-    // "FAILED" = eZee rejected it or the picked room had no live folio
-    // (see chargePostError). "VOIDED" = order was cancelled after posting
-    // and the charge was reversed.
+    // eZee chargepost state: null = never posted, IN_PROGRESS = claimed,
+    // QUEUED = eZee accepted it, FAILED = see chargePostError. Removal is manual in eZee.
     private String chargePostStatus;
     private String chargePostRequestId;
     private String chargePostError;
@@ -97,10 +93,8 @@ public class Order {
     private String chargePostReservation;
     private Long chargePostAt;
 
-    // OrderItem menuItemIds that have already been posted to eZee.
-    // AddExtraCharge has no cross-call rollback, so a retry after a
-    // partial failure must skip items already in this list to avoid
-    // double-charging the guest.
+    // Cart line IDs confirmed by eZee, plus UNCONFIRMED entries for lines that may have posted.
+    // A retry skips confirmed lines and requires acknowledgement for unconfirmed outcomes.
     private List<String> chargePostedItems = new ArrayList<>();
 
     public String getChargePostStatus() { return chargePostStatus; }
