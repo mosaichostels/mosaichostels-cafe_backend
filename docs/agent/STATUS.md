@@ -26,3 +26,4 @@ Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 - Role-based tabs Task 2: `scripts/migrate-staff-to-kitchen.sh` written; rewrite logic checked with node, script not run against any Mongo (no mongod here). Run `--dry-run` first on the real DB, after the KITCHEN backend is live.
 - Known gap (backend AGENTS): chargepost idempotency check-then-save is not atomic.
 - Unknown: local run instructions, deployed version, where prod secrets are managed.
+- 2026-12-08: Corrected hook and shared-agent docs: Claude and Codex both run `project_sync.py`; the parent workspace has no shared agents and its hook scripts are unwired.

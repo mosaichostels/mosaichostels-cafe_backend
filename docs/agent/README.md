@@ -31,4 +31,4 @@ Coverage: [COVERAGE.md](COVERAGE.md); 0 unknowns remain. Full-read cost: 5,345 e
 | GOTCHAS.md | Traps, workspace coupling, hooks |
 | STATUS.md | Current state, known gaps, unknowns |
 
-Outside this repo (parent workspace, not a git repo): `../AGENTS.md`, `../docs/backend/AGENTS.md` ("backend AGENTS"), `../.claude/{agents,skills,hooks}`. Sibling repos: `../mosaichostels-cafe_frontend`, `../mosaichostels-cafe_android`.
+Outside this repo (parent workspace, not a git repo): `../AGENTS.md`, `../docs/backend/AGENTS.md` ("backend AGENTS"), `../.claude/{skills,hooks}`. Sibling repos: `../mosaichostels-cafe_frontend`, `../mosaichostels-cafe_android`.

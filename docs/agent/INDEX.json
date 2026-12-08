@@ -26,7 +26,7 @@
         ".claude/**",
         ".codex/**"
       ],
-      "tokens_est": 433
+      "tokens_est": 464
     },
     {
       "file": "CONVENTIONS.md",
@@ -74,7 +74,7 @@
         ".claude/settings.json",
         "src/main/java/com/hostel/ordering/service/OrderService.java"
       ],
-      "tokens_est": 880
+      "tokens_est": 879
     },
     {
       "file": "OBSERVABILITY.md",
@@ -118,7 +118,7 @@
         "docs/agent/**",
         "AGENTS.md"
       ],
-      "tokens_est": 1698
+      "tokens_est": 1741
     },
     {
       "file": "STRUCTURE.md",
