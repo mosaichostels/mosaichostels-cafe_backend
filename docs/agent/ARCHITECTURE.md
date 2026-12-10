@@ -1,6 +1,6 @@
 Read when: tracing a request, changing auth, orders, eZee posting, schedulers or data.
 Verified: 2026-11-17 on `main`
-Covers: src/main/java/com/hostel/ordering/pms/**/*.java, src/main/java/com/hostel/ordering/controller/**/*.java, src/main/java/com/hostel/ordering/service/**/*.java, src/main/java/com/hostel/ordering/config/**/*.java, src/main/java/com/hostel/ordering/model/**/*.java, src/main/java/com/hostel/ordering/repository/**/*.java
+Covers: src/main/java/com/hostel/ordering/pms/**/*.java, src/main/java/com/hostel/ordering/housekeeping/**/*.java, src/main/java/com/hostel/ordering/controller/**/*.java, src/main/java/com/hostel/ordering/service/**/*.java, src/main/java/com/hostel/ordering/config/**/*.java, src/main/java/com/hostel/ordering/model/**/*.java, src/main/java/com/hostel/ordering/repository/**/*.java
 
 # Architecture
 
@@ -104,3 +104,9 @@ The schedule itself (which task falls on which date) lives only in the Android a
 - Tick window and carry-over: a tick is accepted only for a submitted day from 31 days ago (`ScheduleService.LOOKBACK_DAYS = 31`) up to today, never a future date. Carry-over is computed by the app from `/schedule/days`: every unticked slot of a submitted day (daily tasks included) stays on housekeeping's list on later days until ticked, looking back 31 days; older leftovers drop off. A never-submitted day is not carried over. A leftover ticked today is stored against its original date with today's `doneAt`.
 - Push types: `CLEANING_LIST` to Housekeeping, combined wording `Today's cleaning: N bed(s), M task(s)`; `SCHEDULE_REMINDER` (title `Cleaning schedule`, body `Today's schedule has not been submitted.`) to Admin and Superadmin only. No guest data.
 - Reminder job (`ScheduleReminderTask`): cron `0 */10 9-11 * * *`, zone `Asia/Kolkata`. It claims one reminder per date, sends to Admin/SuperAdmin devices, and removes the inserted claim if no device accepted the push so a later run can retry. It only runs while the Space is awake.
+
+## Washroom items and photos
+
+- Cleaning-list submit best-effort creates one washroom item per room group after saving beds and releasing the schedule day. The room group is the trimmed eZee room name with a trailing `-<digits>` bed suffix removed. Private and new room names without the suffix keep their own item. Washroom failures are logged and bed submissions still succeed.
+- `washroom_items` uses a sparse unique `openKey` index to deduplicate concurrent submissions. `OPEN` and `DONE` retain the key, verification unsets it, and rejection returns the item to `OPEN` with a reason. Updates and removal check the current state in MongoDB. Removing a bed leaves its washroom item in place.
+- `WashroomPhotoStore` accepts up to 1,048,576 bytes and checks the JPEG or PNG signature. `washroom_photos` is a dedicated GridFS bucket. `WashroomPhotoCleanupTask` runs at 03:30 India time and uses GridFS deletion for uploads older than 14 days. Expired photos leave the washroom item available for review.

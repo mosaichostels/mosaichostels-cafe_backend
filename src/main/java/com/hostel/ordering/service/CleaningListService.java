@@ -3,6 +3,7 @@ package com.hostel.ordering.service;
 import static org.springframework.data.mongodb.core.query.Criteria.where;
 import static org.springframework.data.mongodb.core.query.Query.query;
 
+import com.hostel.ordering.housekeeping.WashroomService;
 import com.hostel.ordering.model.CleaningListEntry;
 import com.hostel.ordering.pms.PmsFeatureDisabledException;
 import com.hostel.ordering.pms.PmsNotEnabledException;
@@ -49,15 +50,17 @@ public class CleaningListService {
     private final PmsRoomStatusWriteService roomStatusWrite;
     private final CleaningNotifier notifier;
     private final ScheduleService scheduleService;
+    private final WashroomService washroomService;
 
     public CleaningListService(CleaningListRepository repository, MongoTemplate mongoTemplate,
             PmsRoomStatusWriteService roomStatusWrite, CleaningNotifier notifier,
-            ScheduleService scheduleService) {
+            ScheduleService scheduleService, WashroomService washroomService) {
         this.repository = repository;
         this.mongoTemplate = mongoTemplate;
         this.roomStatusWrite = roomStatusWrite;
         this.notifier = notifier;
         this.scheduleService = scheduleService;
+        this.washroomService = washroomService;
     }
 
     public List<CleaningListEntry> list() {
@@ -107,6 +110,11 @@ public class CleaningListService {
             }
         }
         boolean daySubmitted = withDay && scheduleService.markSubmitted(day, username);
+        try {
+            washroomService.ensureOpenItems(beds, username);
+        } catch (RuntimeException ex) {
+            logger.warn("Washroom item creation failed after cleaning-list submit: {}", ex.getClass().getSimpleName());
+        }
         if (added > 0 || daySubmitted) {
             try {
                 if (withDay) {

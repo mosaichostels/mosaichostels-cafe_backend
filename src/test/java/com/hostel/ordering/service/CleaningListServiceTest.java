@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.hostel.ordering.housekeeping.WashroomService;
 import com.hostel.ordering.model.CleaningListEntry;
 import com.hostel.ordering.pms.PmsFeatureDisabledException;
 import com.hostel.ordering.pms.PmsNotEnabledException;
@@ -42,6 +44,7 @@ class CleaningListServiceTest {
     PmsRoomStatusWriteService ezee;
     CleaningNotifier notifier;
     ScheduleService schedule;
+    WashroomService washrooms;
     CleaningListService service;
 
     @BeforeEach
@@ -51,7 +54,44 @@ class CleaningListServiceTest {
         ezee = mock(PmsRoomStatusWriteService.class);
         notifier = mock(CleaningNotifier.class);
         schedule = mock(ScheduleService.class);
-        service = new CleaningListService(repo, mongo, ezee, notifier, schedule);
+        washrooms = mock(WashroomService.class);
+        service = new CleaningListService(repo, mongo, ezee, notifier, schedule, washrooms);
+    }
+
+    @Test
+    void submitsWashroomsAfterSavingBedsAndTheDay() {
+        var beds = List.of(new BedInput("1", "2", "204-1"));
+        service.submit(beds, "admin", "2026-11-13", 0);
+
+        var writes = inOrder(repo, schedule, washrooms);
+        writes.verify(repo).save(any(CleaningListEntry.class));
+        writes.verify(schedule).markSubmitted("2026-11-13", "admin");
+        writes.verify(washrooms).ensureOpenItems(beds, "admin");
+    }
+
+    @Test
+    void washroomFailureDoesNotFailBedSubmitOrPreventPush() {
+        var beds = List.of(new BedInput("1", "2", "204-1"));
+        when(washrooms.ensureOpenItems(beds, "admin")).thenThrow(new IllegalStateException("washroom store down"));
+
+        assertEquals(1, service.submit(beds, "admin").added());
+        verify(notifier).listSubmitted(1);
+    }
+
+    @Test
+    void submitOfAlreadyListedBedCanRestoreMissingWashroomItem() {
+        var bed = new BedInput("1", "2", "204-1");
+        when(repo.findByRoomIdAndUnitId("1", "2")).thenReturn(Optional.of(entry("id", "1", "2", "204-1", 1)));
+
+        assertEquals(1, service.submit(List.of(bed), "admin").alreadyListed());
+        verify(washrooms).ensureOpenItems(List.of(bed), "admin");
+    }
+
+    @Test
+    void removingBedsNeverRemovesItem() {
+        present("id");
+        assertTrue(service.remove("id"));
+        verifyNoInteractions(washrooms);
     }
 
     private static CleaningListEntry entry(String id, String roomId, String unitId, String name, long at) {
@@ -112,6 +152,7 @@ class CleaningListServiceTest {
                 () -> service.submit(List.of(new BedInput("1", "2", "A")), "admin", "2026-11-01", 1));
         verify(repo, never()).save(any());
         verify(schedule, never()).markSubmitted(any(), any());
+        verifyNoInteractions(washrooms);
     }
 
     @Test
