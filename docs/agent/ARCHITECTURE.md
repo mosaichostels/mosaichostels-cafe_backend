@@ -38,6 +38,12 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 ## Category rename
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
 
+## Beverage inventory
+
+`InventoryService` appends admin movements and counts to `inventory_entries` with server timestamps and item-name snapshots. The compound index covers `itemId` and `createdAt`, and reads order entries by timestamp then ID. Non-deleted essentials in Beverages are tracked regardless of availability. Summary and history retain entries when a drink leaves that category or is removed.
+
+The first count and the first count after an `UNTRACKED_SALE` establish new baselines. Other counts compare the physical count with the prior count plus deliveries and signed corrections, less take-outs and net sales. Order integration and inventory HTTP routes are later tasks.
+
 ## Order idempotency and concurrency
 `Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`, and Mongo saves use `Order.version` to guard concurrent writes. Only successful charge posting sets `CHECKED`. The status endpoint locks a `CHECKED` order against all status changes, including cancellation. Charge removal is manual in eZee.
 

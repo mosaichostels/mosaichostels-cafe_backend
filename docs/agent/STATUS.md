@@ -3,6 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
+- 2026-12-10 Beverage inventory Task 1 adds the stock log, admin entry validation, summary and count reconciliation. The full suite passed with `mvn -B verify` outside the sandbox (357 tests, 0 failures, 0 errors). The quantity limit and overflow regressions bring the suite to 359 tests. All 21 inventory tests passed after the fix. Details are in ARCHITECTURE.md.
 - 2026-12-08 Post Charge requires the selected guest's folio. Missing and blank folios return HTTP 400 before any order claim or eZee call. Reservation remains optional.
 - Charge safety (2026-12-08): Post Charge verifies the chosen occupant, Mongo records each line before sending, CHECKED orders are locked, and FCM registration and logout update individual user fields. The full offline test run reported 336 cases, 0 failures and 8 loopback socket errors in the sandbox.
 - Charge and token audit (2026-12-08): unknown `AddExtraCharge` replies require folio verification, generic status updates reject `CHECKED`, and new users start with a token watermark. `mvn -B -o test`: 324 tests, 0 failures, 0 errors.
