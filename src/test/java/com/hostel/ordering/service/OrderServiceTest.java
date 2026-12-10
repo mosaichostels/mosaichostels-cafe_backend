@@ -1,8 +1,11 @@
 package com.hostel.ordering.service;
 
 import com.hostel.ordering.controller.OrderController;
+import com.hostel.ordering.dto.CreateOrderRequest;
 import com.hostel.ordering.ezee.EzeeChargePostService;
 import com.hostel.ordering.ezee.RoomQueryResult;
+import com.hostel.ordering.model.Dormitory;
+import com.hostel.ordering.model.MenuItem;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.repository.MenuItemRepository;
@@ -644,6 +647,56 @@ class OrderServiceTest {
         req.setItems(new ArrayList<>());
 
         assertThrows(IllegalArgumentException.class, () -> chargeService().createOrder(req, "GUEST"));
+    }
+
+    @Test
+    void createOrderTrimsKitchenInstructions() {
+        CreateOrderRequest req = validCreateRequest();
+        req.setKitchenInstructions("  no sugar  ");
+
+        Order saved = chargeService().createOrder(req, "GUEST");
+
+        verify(orderRepository).save(saved);
+        assertEquals("no sugar", saved.getKitchenInstructions());
+    }
+
+    @Test
+    void createOrderStoresBlankKitchenInstructionsAsNull() {
+        CreateOrderRequest req = validCreateRequest();
+        req.setKitchenInstructions("   ");
+
+        Order saved = chargeService().createOrder(req, "GUEST");
+
+        verify(orderRepository).save(saved);
+        assertNull(saved.getKitchenInstructions());
+    }
+
+    @Test
+    void createOrderWithoutKitchenInstructionsStoresNull() {
+        CreateOrderRequest req = validCreateRequest();
+
+        Order saved = chargeService().createOrder(req, "GUEST");
+
+        verify(orderRepository).save(saved);
+        assertNull(saved.getKitchenInstructions());
+    }
+
+    private CreateOrderRequest validCreateRequest() {
+        OrderItem item = new OrderItem();
+        item.setMenuItemId("item1");
+        item.setQuantity(1);
+        MenuItem menuItem = new MenuItem();
+        menuItem.setName("Tea");
+        menuItem.setPrice(100.0);
+        when(menuItemRepository.findById("item1")).thenReturn(Optional.of(menuItem));
+        when(dormitoryService.getAllDormitories()).thenReturn(List.of(new Dormitory("Dorm")));
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CreateOrderRequest req = new CreateOrderRequest();
+        req.setBookingName("Joy");
+        req.setDormitory("Dorm");
+        req.setItems(List.of(item));
+        return req;
     }
 
     private Order charged(String id, String status, String chargeStatus) {

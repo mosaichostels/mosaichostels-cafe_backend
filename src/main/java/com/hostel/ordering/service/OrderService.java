@@ -98,6 +98,9 @@ public class OrderService {
         Order order = new Order();
         order.setBookingName(request.getBookingName());
         order.setDormitory(request.getDormitory());
+        String kitchenInstructions = request.getKitchenInstructions();
+        order.setKitchenInstructions(kitchenInstructions == null || kitchenInstructions.isBlank()
+                ? null : kitchenInstructions.strip());
         order.setItems(request.getItems());
         order.setTotalAmount(request.getTotalAmount());
         if (keyed) {

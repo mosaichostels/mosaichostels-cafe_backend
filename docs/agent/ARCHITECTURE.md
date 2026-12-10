@@ -39,6 +39,8 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
 
 ## Order idempotency and concurrency
+`POST /orders` accepts optional `kitchenInstructions` and validates the submitted string at 300 characters. Order creation strips surrounding whitespace and stores blank or omitted text as null. `Order` responses expose the stored value as `kitchenInstructions`.
+
 `Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`, and Mongo saves use `Order.version` to guard concurrent writes. Only successful charge posting sets `CHECKED`. The status endpoint locks a `CHECKED` order against all status changes, including cancellation. Charge removal is manual in eZee.
 
 ## eZee charge posting (highest risk)

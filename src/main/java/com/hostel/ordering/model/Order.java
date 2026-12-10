@@ -25,6 +25,8 @@ public class Order {
     @NotBlank(message = "Dormitory is required")
     private String dormitory;
 
+    private String kitchenInstructions;
+
     @NotEmpty(message = "Items list cannot be empty")
     private List<OrderItem> items;
 
@@ -57,6 +59,9 @@ public class Order {
 
     public String getDormitory() { return dormitory; }
     public void setDormitory(String dormitory) { this.dormitory = dormitory; }
+
+    public String getKitchenInstructions() { return kitchenInstructions; }
+    public void setKitchenInstructions(String kitchenInstructions) { this.kitchenInstructions = kitchenInstructions; }
 
     public List<OrderItem> getItems() { return items; }
     public void setItems(List<OrderItem> items) { this.items = items; }
