@@ -46,6 +46,7 @@ public class OrderService {
     private final EzeeClient ezeeClient;
     private final IdempotencyService idempotencyService;
     private final DormitoryService dormitoryService;
+    private final InventoryService inventoryService;
 
     public OrderService(OrderRepository orderRepository,
                         FCMNotificationService fcmNotificationService,
@@ -56,7 +57,8 @@ public class OrderService {
                         EzeeChargePostService ezeeChargePostService,
                         EzeeClient ezeeClient,
                         IdempotencyService idempotencyService,
-                        DormitoryService dormitoryService) {
+                        DormitoryService dormitoryService,
+                        InventoryService inventoryService) {
         this.orderRepository = orderRepository;
         this.fcmNotificationService = fcmNotificationService;
         this.auditService = auditService;
@@ -67,6 +69,7 @@ public class OrderService {
         this.ezeeClient = ezeeClient;
         this.idempotencyService = idempotencyService;
         this.dormitoryService = dormitoryService;
+        this.inventoryService = inventoryService;
     }
 
     public Order createOrder(CreateOrderRequest request, String createdBy) {
@@ -82,9 +85,10 @@ public class OrderService {
     public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey) {
         boolean keyed = idempotencyKey != null && !idempotencyKey.isBlank();
         if (keyed) {
-            Optional<Order> existing = orderRepository.findByIdempotencyKey(idempotencyKey);
-            if (existing.isPresent()) {
-                return existing.get();
+            Order existing = orderRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
+            if (existing != null) {
+                syncInventorySales(existing.getId());
+                return existing;
             }
         }
 
@@ -119,6 +123,7 @@ public class OrderService {
             // Lost the race to an identical request: hand back the order it created.
             return orderRepository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> e);
         }
+        syncInventorySales(saved.getId());
         log.info("New order created for {} in {}", saved.getBookingName(), saved.getDormitory());
         fcmNotificationService.sendNewOrderNotification(saved);
         try {
@@ -128,6 +133,20 @@ public class OrderService {
             log.warn("Could not audit creation of order {}: {}", saved.getId(), e.getMessage());
         }
         return saved;
+    }
+
+    private void syncInventorySales(String orderId) {
+        try {
+            inventoryService.syncSales(orderId);
+        } catch (RuntimeException e) {
+            log.warn("Could not sync inventory sales for order {}: {}", orderId, e.getClass().getSimpleName());
+            try {
+                auditService.logAction("INVENTORY_WRITE_FAILED", "Could not sync inventory sales for order " + orderId);
+            } catch (RuntimeException auditFailure) {
+                log.warn("Could not audit inventory failure for order {}: {}", orderId,
+                        auditFailure.getClass().getSimpleName());
+            }
+        }
     }
 
     // Prices come from the database, never from the client — prevents total tampering.
@@ -220,6 +239,7 @@ public class OrderService {
                         order.setUpdatedBy(updatedBy);
                     }
                     Order updated = orderRepository.save(order);
+                    syncInventorySales(updated.getId());
                     log.info("Order for {} status updated: {} -> {}", order.getBookingName(), oldStatus, status);
                     auditService.logAction("ORDER_STATUS_UPDATED", "Status updated for " + order.getBookingName() + ": " + oldStatus + " -> " + status);
 
@@ -355,7 +375,8 @@ public class OrderService {
         }
 
         // Combine status changes before save for atomicity
-        if ("QUEUED".equals(result.getChargePostStatus())) {
+        boolean checked = "QUEUED".equals(result.getChargePostStatus());
+        if (checked) {
             result.setStatus("CHECKED");
             result.setUpdatedAt(System.currentTimeMillis());
         }
@@ -363,6 +384,9 @@ public class OrderService {
         Order saved;
         try {
             saved = orderRepository.save(result);
+            if (checked) {
+                syncInventorySales(saved.getId());
+            }
         } catch (OptimisticLockingFailureException e) {
             log.warn("Chargepost save failed for order {} due to concurrent update", orderId);
             // Reload and return the current state rather than failing the request

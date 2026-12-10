@@ -5,8 +5,11 @@ import com.hostel.ordering.dto.InventoryEntryRequest;
 import com.hostel.ordering.dto.InventoryHistory;
 import com.hostel.ordering.dto.InventoryRow;
 import com.hostel.ordering.model.InventoryEntry;
+import com.hostel.ordering.model.Order;
+import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.model.OtherEssential;
 import com.hostel.ordering.repository.InventoryEntryRepository;
+import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OtherEssentialRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,14 +20,17 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -34,6 +40,9 @@ class InventoryServiceTest {
 
     @Mock
     OtherEssentialRepository otherEssentialRepository;
+
+    @Mock
+    OrderRepository orderRepository;
 
     @InjectMocks
     InventoryService inventoryService;
@@ -182,6 +191,332 @@ class InventoryServiceTest {
     }
 
     @Test
+    void sync_writesSalePerItem() {
+        OtherEssential coke = item("coke", "Coke", "beverages");
+        coke.setAvailable(false);
+        when(otherEssentialRepository.findById("coke")).thenReturn(Optional.of(coke));
+        when(otherEssentialRepository.findById("chips"))
+                .thenReturn(Optional.of(item("chips", "Chips", "Snacks")));
+        Order order = order(line("coke", "ESSENTIAL", 2), line("coke", "ESSENTIAL", 1),
+                line("coke", "MENU", 3), line("chips", "ESSENTIAL", 4));
+        firstCount("coke");
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("chips")).thenReturn(List.of());
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        long before = System.currentTimeMillis();
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(1, entries.size());
+        InventoryEntry sale = entries.get(0);
+        assertEquals("SALE", sale.getKind());
+        assertEquals(3, sale.getQuantity());
+        assertEquals("coke", sale.getItemId());
+        assertEquals("Coke", sale.getItemName());
+        assertEquals("system", sale.getCreatedBy());
+        assertEquals("order1", sale.getOrderId());
+        assertTrue(sale.getCreatedAt() >= before && sale.getCreatedAt() <= System.currentTimeMillis());
+        verify(inventoryEntryRepository).findByOrderId("order1");
+        verify(inventoryEntryRepository).save(sale);
+    }
+
+    @Test
+    void sync_isIdempotent() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("water", "ESSENTIAL", 1));
+        firstCount("water");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of("SALE"), entries.stream().map(InventoryEntry::getKind).toList());
+        assertEquals(1, entries.get(0).getQuantity());
+    }
+
+    @Test
+    void sync_cancelReversesAndReactivateRestores() {
+        when(otherEssentialRepository.findById("coke"))
+                .thenReturn(Optional.of(item("coke", "Coke", "Beverages")));
+        Order order = order(line("coke", "ESSENTIAL", 3));
+        firstCount("coke");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+        assertEquals(1, entries.size());
+        order.setStatus("CANCELLED");
+        inventoryService.syncSales(order.getId());
+        assertEquals(2, entries.size());
+        order.setStatus("ORDERED");
+        inventoryService.syncSales(order.getId());
+        assertEquals(3, entries.size());
+        order.setStatus("CANCELLED");
+        inventoryService.syncSales(order.getId());
+        assertEquals(4, entries.size());
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of("SALE", "SALE_REVERSED", "SALE", "SALE_REVERSED"),
+                entries.stream().map(InventoryEntry::getKind).toList());
+        assertEquals(List.of(3, 3, 3, 3), entries.stream().map(InventoryEntry::getQuantity).toList());
+        assertEquals(0, entries.stream()
+                .mapToInt(entry -> "SALE".equals(entry.getKind()) ? entry.getQuantity() : -entry.getQuantity())
+                .sum());
+    }
+
+    @Test
+    void sync_repairsPartialWrite() {
+        when(otherEssentialRepository.findById("coke"))
+                .thenReturn(Optional.of(item("coke", "Coke", "Beverages")));
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("coke", "ESSENTIAL", 3), line("water", "ESSENTIAL", 1));
+        firstCount("water");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        InventoryEntry existing = entry(1, "coke", "SALE", 3);
+        existing.setOrderId(order.getId());
+        entries.add(existing);
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(2, entries.size());
+        InventoryEntry written = entries.get(1);
+        assertEquals("SALE", written.getKind());
+        assertEquals("water", written.getItemId());
+        assertEquals(1, written.getQuantity());
+        verify(inventoryEntryRepository).save(written);
+    }
+
+    @Test
+    void sync_skipsOrderPlacedBeforeFirstCount() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("water"))
+                .thenReturn(List.of(entry(25, "DELIVERY", 10), entry(100, "COUNT", 10)));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        order.setCreatedAt(50L);
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+
+        inventoryService.syncSales(order.getId());
+
+        verify(inventoryEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void sync_skipsWhenItemNeverCounted() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("water"))
+                .thenReturn(List.of(entry(100, "DELIVERY", 10)));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+
+        inventoryService.syncSales(order.getId());
+
+        verify(inventoryEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void sync_skipsOrderWithoutCreatedAt() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        firstCount("water");
+        Order order = order(line("water", "ESSENTIAL", 2));
+        order.setCreatedAt(null);
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+
+        inventoryService.syncSales(order.getId());
+
+        verify(inventoryEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void sync_recordsOrderPlacedAfterFirstCount() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("water"))
+                .thenReturn(List.of(entry(100, "COUNT", 10), entry(200, "COUNT", 8)));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of("SALE"), entries.stream().map(InventoryEntry::getKind).toList());
+        assertEquals(2, entries.get(0).getQuantity());
+    }
+
+    @Test
+    void sync_existingEntriesStillReverse() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        order.setCreatedAt(50L);
+        order.setStatus("CANCELLED");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        InventoryEntry sale = entry(120, "SALE", 2);
+        sale.setOrderId(order.getId());
+        entries.add(sale);
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of("SALE", "SALE_REVERSED"),
+                entries.stream().map(InventoryEntry::getKind).toList());
+        assertEquals(2, entries.get(1).getQuantity());
+    }
+
+    @Test
+    void sync_untrackedMarkerOnce() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Spring Water", "Drinks")));
+        InventoryEntry priorSale = entry(1, "SALE", 2);
+        priorSale.setOrderId("older-order");
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("water"))
+                .thenReturn(List.of(), List.of(priorSale));
+        Order order = order(line("water", "ESSENTIAL", 2), line("water", "ESSENTIAL", 1));
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+        assertTrue(entries.isEmpty());
+
+        inventoryService.syncSales(order.getId());
+        assertEquals(1, entries.size());
+        inventoryService.syncSales(order.getId());
+        assertEquals(1, entries.size());
+
+        InventoryEntry marker = entries.get(0);
+        assertEquals("UNTRACKED_SALE", marker.getKind());
+        assertEquals("water", marker.getItemId());
+        assertEquals("Spring Water", marker.getItemName());
+        assertEquals(3, marker.getQuantity());
+        assertEquals("system", marker.getCreatedBy());
+        assertEquals("order1", marker.getOrderId());
+    }
+
+    @Test
+    void sync_noMarkerWhenSaleAlreadyLogged() {
+        when(otherEssentialRepository.findById("coke"))
+                .thenReturn(Optional.of(item("coke", "Coke", "Drinks")));
+        Order order = order(line("coke", "ESSENTIAL", 2));
+        order.setStatus("DELIVERED");
+        InventoryEntry sale = entry(160, "coke", "SALE", 2);
+        sale.setOrderId(order.getId());
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(inventoryEntryRepository.findByOrderId(order.getId())).thenReturn(List.of(sale));
+
+        inventoryService.syncSales(order.getId());
+
+        verify(inventoryEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void sync_markerQuantityIsRemainingNetDifference() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Drinks")));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        InventoryEntry sale = entry(160, "SALE", 3);
+        sale.setOrderId(order.getId());
+        InventoryEntry reversal = entry(170, "SALE_REVERSED", 2);
+        reversal.setOrderId(order.getId());
+        entries.addAll(List.of(sale, reversal));
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(3, entries.size());
+        assertEquals("UNTRACKED_SALE", entries.get(2).getKind());
+        assertEquals(1, entries.get(2).getQuantity());
+    }
+
+    @Test
+    void sync_staleStatusUsesLatestSave() {
+        when(otherEssentialRepository.findById("coke"))
+                .thenReturn(Optional.of(item("coke", "Coke", "Beverages")));
+        Order stale = order(line("coke", "ESSENTIAL", 3));
+        Order latest = order(line("coke", "ESSENTIAL", 3));
+        latest.setStatus("cancelled");
+        List<InventoryEntry> entries = captureOrderEntries(latest);
+        InventoryEntry existing = entry(1, "coke", "SALE", 3);
+        existing.setOrderId(stale.getId());
+        entries.add(existing);
+
+        inventoryService.syncSales(stale.getId());
+
+        assertEquals(2, entries.size());
+        assertEquals("SALE_REVERSED", entries.get(1).getKind());
+        assertEquals(3, entries.get(1).getQuantity());
+    }
+
+    @Test
+    void sync_reversesTrackedItemMissingFromOrderLines() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order();
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        InventoryEntry existing = entry(1, "SALE", 2);
+        existing.setOrderId(order.getId());
+        entries.add(existing);
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(2, entries.size());
+        assertEquals("SALE_REVERSED", entries.get(1).getKind());
+        assertEquals("water", entries.get(1).getItemId());
+        assertEquals(2, entries.get(1).getQuantity());
+    }
+
+    @Test
+    void sync_doesNotReverseUntrackedItems() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Drinks")));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        order.setStatus("CANCELLED");
+        InventoryEntry existing = entry(1, "SALE", 2);
+        existing.setOrderId(order.getId());
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(inventoryEntryRepository.findByOrderId(order.getId())).thenReturn(List.of(existing));
+
+        inventoryService.syncSales(order.getId());
+
+        verify(inventoryEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void sync_ignoresInvalidQuantities() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("water", "ESSENTIAL", null), line("water", "ESSENTIAL", 0),
+                line("water", "ESSENTIAL", -1), line("water", "ESSENTIAL", 2));
+        firstCount("water");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of(2), entries.stream().map(InventoryEntry::getQuantity).toList());
+    }
+
+    @Test
+    void sync_absentOrderDoesNotTouchInventory() {
+        inventoryService.syncSales("missing-order");
+
+        verifyNoInteractions(otherEssentialRepository, inventoryEntryRepository);
+    }
+
+    @Test
+    void sync_acceptsQuantitiesAboveAdminLimit() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("water", "ESSENTIAL", 10001));
+        firstCount("water");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+
+        inventoryService.syncSales(order.getId());
+        order.setStatus("CANCELLED");
+        inventoryService.syncSales(order.getId());
+
+        assertEquals(List.of("SALE", "SALE_REVERSED"), entries.stream().map(InventoryEntry::getKind).toList());
+        assertEquals(List.of(10001, 10001), entries.stream().map(InventoryEntry::getQuantity).toList());
+    }
+
+    @Test
     void summary_statuses() {
         OtherEssential water = item("water", "Water", "Beverages");
         OtherEssential cola = item("cola", "Cola", "beverages");
@@ -217,6 +552,41 @@ class InventoryServiceTest {
 
     private static InventoryEntry entry(long time, String kind, int quantity) {
         return entry(time, "water", kind, quantity);
+    }
+
+    private void firstCount(String itemId) {
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc(itemId))
+                .thenReturn(List.of(entry(100, itemId, "COUNT", 10)));
+    }
+
+    private List<InventoryEntry> captureOrderEntries(Order order) {
+        List<InventoryEntry> entries = new ArrayList<>();
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(inventoryEntryRepository.findByOrderId(order.getId())).thenAnswer(invocation -> List.copyOf(entries));
+        doAnswer(invocation -> {
+            InventoryEntry entry = invocation.getArgument(0);
+            entries.add(entry);
+            return entry;
+        }).when(inventoryEntryRepository).save(any());
+        return entries;
+    }
+
+    private static Order order(OrderItem... lines) {
+        Order order = new Order();
+        order.setId("order1");
+        order.setCreatedAt(150L);
+        order.setStatus("ORDERED");
+        order.setItems(List.of(lines));
+        return order;
+    }
+
+    private static OrderItem line(String itemId, String type, Integer quantity) {
+        OrderItem line = new OrderItem();
+        line.setMenuItemId(itemId);
+        line.setMenuItemName(itemId);
+        line.setType(type);
+        line.setQuantity(quantity);
+        return line;
     }
 
     private static InventoryEntry entry(long time, String itemId, String kind, int quantity) {

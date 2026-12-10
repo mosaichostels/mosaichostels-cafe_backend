@@ -5,8 +5,11 @@ import com.hostel.ordering.dto.InventoryEntryRequest;
 import com.hostel.ordering.dto.InventoryHistory;
 import com.hostel.ordering.dto.InventoryRow;
 import com.hostel.ordering.model.InventoryEntry;
+import com.hostel.ordering.model.Order;
+import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.model.OtherEssential;
 import com.hostel.ordering.repository.InventoryEntryRepository;
+import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OtherEssentialRepository;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,11 +31,14 @@ public class InventoryService {
 
     private final InventoryEntryRepository inventoryEntryRepository;
     private final OtherEssentialRepository otherEssentialRepository;
+    private final OrderRepository orderRepository;
 
     public InventoryService(InventoryEntryRepository inventoryEntryRepository,
-                            OtherEssentialRepository otherEssentialRepository) {
+                            OtherEssentialRepository otherEssentialRepository,
+                            OrderRepository orderRepository) {
         this.inventoryEntryRepository = inventoryEntryRepository;
         this.otherEssentialRepository = otherEssentialRepository;
+        this.orderRepository = orderRepository;
     }
 
     public static boolean isTracked(OtherEssential item) {
@@ -82,6 +89,92 @@ public class InventoryService {
         entry.setCreatedBy(username);
         entry.setCreatedAt(System.currentTimeMillis());
         return inventoryEntryRepository.save(entry);
+    }
+
+    // shortcut: serialises syncs in one JVM; needs a DB-level guard if the backend ever runs more than one instance.
+    public synchronized void syncSales(String orderId) {
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            return;
+        }
+
+        Map<String, Long> desiredByItem = new LinkedHashMap<>();
+        Map<String, String> orderItemNames = new HashMap<>();
+        boolean cancelled = "CANCELLED".equalsIgnoreCase(order.getStatus());
+        if (order.getItems() != null) {
+            for (OrderItem line : order.getItems()) {
+                String itemId = line.getMenuItemId();
+                desiredByItem.putIfAbsent(itemId, 0L);
+                Integer quantity = line.getQuantity();
+                if (!cancelled && "ESSENTIAL".equals(line.getType()) && quantity != null && quantity > 0) {
+                    desiredByItem.merge(itemId, quantity.longValue(), Long::sum);
+                    orderItemNames.putIfAbsent(itemId, line.getMenuItemName());
+                }
+            }
+        }
+
+        Map<String, List<InventoryEntry>> entriesByItem = new HashMap<>();
+        for (InventoryEntry entry : inventoryEntryRepository.findByOrderId(orderId)) {
+            String itemId = entry.getItemId();
+            desiredByItem.putIfAbsent(itemId, 0L);
+            entriesByItem.computeIfAbsent(itemId, id -> new ArrayList<>()).add(entry);
+        }
+
+        for (Map.Entry<String, Long> desiredItem : desiredByItem.entrySet()) {
+            String itemId = desiredItem.getKey();
+            long desired = desiredItem.getValue();
+            List<InventoryEntry> entries = entriesByItem.getOrDefault(itemId, List.of());
+            if (desired == 0 && entries.isEmpty()) {
+                continue;
+            }
+            long currentNet = 0;
+            for (InventoryEntry entry : entries) {
+                switch (entry.getKind()) {
+                    case "SALE" -> currentNet += entry.getQuantity();
+                    case "SALE_REVERSED" -> currentNet -= entry.getQuantity();
+                }
+            }
+            long diff = desired - currentNet;
+            OtherEssential item = otherEssentialRepository.findById(itemId).orElse(null);
+            if (isTracked(item)) {
+                if (entries.isEmpty()) {
+                    Long firstCountAt = inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc(itemId)
+                            .stream()
+                            .filter(entry -> "COUNT".equals(entry.getKind()))
+                            .findFirst()
+                            .map(InventoryEntry::getCreatedAt)
+                            .orElse(null);
+                    Long orderCreatedAt = order.getCreatedAt();
+                    if (firstCountAt == null || orderCreatedAt == null || orderCreatedAt < firstCountAt) {
+                        continue;
+                    }
+                }
+                if (diff != 0) {
+                    String kind = diff > 0 ? "SALE" : "SALE_REVERSED";
+                    inventoryEntryRepository.save(systemEntry(orderId, itemId, item.getName(), kind,
+                            Math.toIntExact(Math.abs(diff))));
+                }
+            } else if (diff > 0 && entries.stream().noneMatch(entry -> "UNTRACKED_SALE".equals(entry.getKind()))
+                    && (!entries.isEmpty()
+                        || !inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc(itemId).isEmpty())) {
+                String name = item == null ? orderItemNames.get(itemId) : item.getName();
+                inventoryEntryRepository.save(systemEntry(orderId, itemId, name, "UNTRACKED_SALE",
+                        Math.toIntExact(diff)));
+            }
+        }
+    }
+
+    private static InventoryEntry systemEntry(String orderId, String itemId, String itemName, String kind,
+                                              int quantity) {
+        InventoryEntry entry = new InventoryEntry();
+        entry.setItemId(itemId);
+        entry.setItemName(itemName);
+        entry.setKind(kind);
+        entry.setQuantity(quantity);
+        entry.setOrderId(orderId);
+        entry.setCreatedBy("system");
+        entry.setCreatedAt(System.currentTimeMillis());
+        return entry;
     }
 
     public List<InventoryRow> summary() {
