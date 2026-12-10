@@ -145,6 +145,34 @@ class CleaningNotifierTest {
     }
 
     @Test
+    void donePushesAdmins() {
+        User both = user("admin", "admin-token", "ROLE_ADMIN", "ROLE_SUPERADMIN");
+        when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(both));
+        when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(
+                List.of(both, user("superadmin", "super-token", "ROLE_SUPERADMIN")));
+        notifier.washroomDone("w1", "Dorm 2", "hk1");
+
+        Map<String, String> data = Map.of("type", "WASHROOM_DONE", "itemId", "w1");
+        verify(fcm).sendNotificationToToken("admin-token", "Washroom done", "Dorm 2 washroom done by hk1", data);
+        verify(fcm).sendNotificationToToken("super-token", "Washroom done", "Dorm 2 washroom done by hk1", data);
+        verify(users).findByRolesContaining("ROLE_ADMIN");
+        verify(users).findByRolesContaining("ROLE_SUPERADMIN");
+        verifyNoMoreInteractions(fcm, users);
+    }
+
+    @Test
+    void rejectPushesHousekeeping() {
+        when(users.findByRolesContaining("ROLE_HOUSEKEEPING"))
+                .thenReturn(List.of(user("hk1", "hk-token", "ROLE_HOUSEKEEPING")));
+        notifier.washroomRejected("w1", "Dorm 2", "Mop the floor");
+
+        verify(fcm).sendNotificationToToken("hk-token", "Washroom needs another clean", "Dorm 2: Mop the floor",
+                Map.of("type", "WASHROOM_REJECTED", "itemId", "w1"));
+        verify(users).findByRolesContaining("ROLE_HOUSEKEEPING");
+        verifyNoMoreInteractions(fcm, users);
+    }
+
+    @Test
     void taskDoneFailureDoesNotPropagate() {
         when(users.findByRolesContaining(anyString())).thenThrow(new RuntimeException("db"));
         assertDoesNotThrow(() -> notifier.taskDone("t", "u", "2026-11-13"));

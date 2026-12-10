@@ -1,9 +1,12 @@
 package com.hostel.ordering.security;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.http.MediaType.MULTIPART_FORM_DATA;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -20,6 +23,11 @@ import com.hostel.ordering.controller.OrderController;
 import com.hostel.ordering.controller.OtherEssentialController;
 import com.hostel.ordering.controller.ScheduleController;
 import com.hostel.ordering.controller.UserController;
+import com.hostel.ordering.controller.WashroomController;
+import com.hostel.ordering.housekeeping.WashroomItem;
+import com.hostel.ordering.housekeeping.WashroomItemRepository;
+import com.hostel.ordering.housekeeping.WashroomPhotoStore;
+import com.hostel.ordering.housekeeping.WashroomService;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.User;
 import com.hostel.ordering.pms.Cached;
@@ -50,6 +58,7 @@ import com.hostel.ordering.service.OrderStatusService;
 import com.hostel.ordering.service.OtherEssentialService;
 import com.hostel.ordering.service.ScheduleService;
 import com.hostel.ordering.service.UserService;
+import jakarta.servlet.MultipartConfigElement;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,17 +68,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.web.servlet.MultipartAutoConfiguration;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartResolver;
 
 @WebMvcTest({OrderController.class, CleaningListController.class, ScheduleController.class,
         PmsHousekeepingController.class, PmsHousekeepingWorkflowController.class, PmsUnconfirmedController.class,
         PmsStatusController.class,
         UserController.class, AuthController.class, AuditController.class, ConfigController.class,
-        MenuItemController.class, OtherEssentialController.class, HealthController.class, AppVersionController.class})
+        MenuItemController.class, OtherEssentialController.class, HealthController.class, AppVersionController.class,
+        WashroomController.class})
+@ImportAutoConfiguration(MultipartAutoConfiguration.class)
 @Import({SecurityConfig.class, RateLimitFilter.class, UserDetailsServiceImpl.class})
 class RoleMatrixTest {
 
@@ -78,6 +94,11 @@ class RoleMatrixTest {
     private static final String DATE = "2026-11-13";
 
     @Autowired MockMvc mvc;
+    @Autowired MultipartConfigElement multipartConfig;
+    @MockitoBean(name = "multipartResolver") MultipartResolver multipartResolver;
+    @MockitoBean WashroomService washrooms;
+    @MockitoBean WashroomItemRepository washroomItems;
+    @MockitoBean WashroomPhotoStore washroomPhotos;
     @MockitoBean JwtUtils jwtUtils;
     @MockitoBean UserRepository users;
     @MockitoBean UserService userService;
@@ -200,6 +221,95 @@ class RoleMatrixTest {
         mvc.perform(get("/other-essentials")).andExpect(status().isOk());
         mvc.perform(get("/config")).andExpect(status().isOk());
         mvc.perform(get("/health")).andExpect(status().isOk());
+    }
+
+    @Test
+    void housekeepingCanReadAndMarkDoneButCannotManageWashrooms() throws Exception {
+        authenticate("HOUSEKEEPING");
+        WashroomItem item = stubWashroomPhoto();
+        when(washrooms.markDone("w1", new byte[] {1}, USERNAME)).thenReturn(item);
+
+        expect(200, get("/washrooms"), get("/washrooms/w1/photo"), washroomDone());
+        expect(403, post("/washrooms/w1/verify"), washroomReject(), delete("/washrooms/w1"));
+    }
+
+    @Test
+    void adminMarkDoneForbidden() throws Exception {
+        authenticate("ADMIN");
+        expect(403, washroomDone());
+        verifyNoInteractions(washrooms);
+    }
+
+    @Test
+    void superadminMarkDoneForbidden() throws Exception {
+        authenticate("SUPERADMIN");
+        expect(403, washroomDone());
+        verifyNoInteractions(washrooms);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "SUPERADMIN"})
+    void adminsCanReadAndManageWashrooms(String role) throws Exception {
+        authenticate(role);
+        WashroomItem item = stubWashroomPhoto();
+        when(washrooms.verify("w1", USERNAME)).thenReturn(item);
+        when(washrooms.reject("w1", "Try again", USERNAME)).thenReturn(item);
+        expect(200, get("/washrooms"), get("/washrooms/w1/photo"), post("/washrooms/w1/verify"), washroomReject());
+        expect(204, delete("/washrooms/w1"));
+    }
+
+    @Test
+    void kitchenForbiddenEverywhere() throws Exception {
+        authenticate("KITCHEN");
+        expect(403, get("/washrooms"), get("/washrooms/w1/photo"), washroomDone(),
+                post("/washrooms/w1/verify"), washroomReject(), delete("/washrooms/w1"));
+        verifyNoInteractions(washrooms, washroomItems, washroomPhotos);
+    }
+
+    @Test
+    void anonymousCannotReadWashroomPhotos() throws Exception {
+        mvc.perform(get("/washrooms/w1/photo")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(washroomItems, washroomPhotos);
+    }
+
+    @Test
+    void multipartResolverFailureBeforeControllerReturnsJson413() throws Exception {
+        authenticate("HOUSEKEEPING");
+        when(multipartResolver.isMultipart(any())).thenReturn(true);
+        when(multipartResolver.resolveMultipart(any())).thenThrow(new MaxUploadSizeExceededException(1_048_576));
+
+        mvc.perform(post("/washrooms/w1/done").contentType(MULTIPART_FORM_DATA)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+        verifyNoInteractions(washrooms, washroomPhotos);
+    }
+
+    @Test
+    void multipartLimitsAreOneMbPerFileAndTwoMbPerRequest() {
+        assertEquals(1_048_576, multipartConfig.getMaxFileSize());
+        assertEquals(2_097_152, multipartConfig.getMaxRequestSize());
+    }
+
+    private WashroomItem stubWashroomPhoto() {
+        WashroomItem item = new WashroomItem();
+        item.setId("w1");
+        item.setPhotoId("p1");
+        when(washroomItems.findById("w1")).thenReturn(Optional.of(item));
+        when(washroomPhotos.load("p1")).thenReturn(
+                Optional.of(new WashroomPhotoStore.StoredPhoto(new byte[] {1}, "image/jpeg")));
+        return item;
+    }
+
+    private static MockHttpServletRequestBuilder washroomDone() {
+        return multipart("/washrooms/w1/done").file(new MockMultipartFile("photo", new byte[] {1}));
+    }
+
+    private static MockHttpServletRequestBuilder washroomReject() {
+        return post("/washrooms/w1/reject").contentType(APPLICATION_JSON).content("""
+                {"reason":"Try again"}
+                """);
     }
 
     private User authenticate(String role) {

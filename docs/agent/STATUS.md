@@ -3,7 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
-- 2026-12-10 Housekeeping Tasks 2–4 add dorm grouping from live eZee room names, 14-day GridFS photo retention, and a MongoDB washroom workflow connected to cleaning-list submit. Washroom HTTP routes and notifications are pending Task 5. JDK 17 offline verification built the jar with 477 passing tests after excluding eight existing eZee tests that require loopback sockets blocked by the sandbox.
+- 2026-12-10 Housekeeping Tasks 2–6 add dorm grouping from eZee room names, 14-day GridFS photo retention, the washroom workflow and role-protected HTTP routes, push and audit events, and a pre-cutoff cleanup script. Both cleanup modes passed with a stubbed `mongosh`. Offline Maven verification ran 511 tests with eight existing eZee loopback errors in the sandbox. Excluding those eight methods, all 503 tests passed and Maven built the jar.
 - 2026-12-08 Post Charge requires the selected guest's folio. Missing and blank folios return HTTP 400 before any order claim or eZee call. Reservation remains optional.
 - Charge safety (2026-12-08): Post Charge verifies the chosen occupant, Mongo records each line before sending, CHECKED orders are locked, and FCM registration and logout update individual user fields. The full offline test run reported 336 cases, 0 failures and 8 loopback socket errors in the sandbox.
 - Charge and token audit (2026-12-08): unknown `AddExtraCharge` replies require folio verification, generic status updates reject `CHECKED`, and new users start with a token watermark. `mvn -B -o test`: 324 tests, 0 failures, 0 errors.

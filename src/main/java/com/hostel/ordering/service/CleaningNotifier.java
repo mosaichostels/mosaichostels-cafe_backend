@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/** Pushes for the cleaning list. Payloads carry room names and the cleaner's login only; a failed push never fails the request. */
+/** Role-targeted cleaning pushes. A failed push never fails the request. */
 @Component
 public class CleaningNotifier {
 
@@ -71,7 +71,22 @@ public class CleaningNotifier {
                 "ROLE_ADMIN", "ROLE_SUPERADMIN");
     }
 
+    public void washroomDone(String itemId, String dormName, String doneBy) {
+        send("Washroom done", dormName + " washroom done by " + doneBy,
+                Map.of("type", "WASHROOM_DONE", "itemId", itemId), "ROLE_ADMIN", "ROLE_SUPERADMIN");
+    }
+
+    public void washroomRejected(String itemId, String dormName, String reason) {
+        send("Washroom needs another clean", dormName + ": " + reason,
+                Map.of("type", "WASHROOM_REJECTED", "itemId", itemId), "ROLE_HOUSEKEEPING");
+    }
+
     private int send(String title, String body, String type, String... roles) {
+        return send(title, body, Map.of("type", type), roles);
+    }
+
+    private int send(String title, String body, Map<String, String> data, String... roles) {
+        String type = data.get("type");
         int accepted = 0;
         try {
             Map<String, User> byId = new LinkedHashMap<>();
@@ -86,7 +101,7 @@ public class CleaningNotifier {
                     continue;
                 }
                 try {
-                    if (fcm.sendNotificationToToken(token, title, body, Map.of("type", type))) {
+                    if (fcm.sendNotificationToToken(token, title, body, data)) {
                         accepted++;
                     }
                 } catch (Exception e) {
