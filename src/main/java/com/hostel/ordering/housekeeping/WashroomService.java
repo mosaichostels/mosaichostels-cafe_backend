@@ -3,6 +3,7 @@ package com.hostel.ordering.housekeeping;
 import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 
 import com.hostel.ordering.service.CleaningListService.BedInput;
@@ -71,13 +72,17 @@ public class WashroomService {
             update.push("previousPhotoIds", oldPhotoId);
         }
         // Match the photo too in case the item was completed and rejected during this upload.
-        return modify(id, query(inState(id, OPEN).and("photoId").is(oldPhotoId)), update);
+        WashroomItem result = modify(query(inState(id, OPEN).and("photoId").is(oldPhotoId)), update);
+        if (result == null) {
+            throw new WashroomStateException(findItem(id));
+        }
+        return result;
     }
 
     public WashroomItem verify(String id, String by) {
         var update = new Update().set("status", VERIFIED).set("verifiedBy", by)
                 .set("verifiedAt", System.currentTimeMillis()).unset("openKey");
-        return modify(id, query(inState(id, DONE)), update);
+        return check(id, by, update);
     }
 
     public WashroomItem reject(String id, String reason, String by) {
@@ -87,7 +92,7 @@ public class WashroomService {
         }
         var update = new Update().set("status", OPEN).set("rejectReason", trimmed)
                 .set("rejectedBy", by).set("rejectedAt", System.currentTimeMillis());
-        return modify(id, query(inState(id, DONE)), update);
+        return check(id, by, update);
     }
 
     public void remove(String id) {
@@ -105,13 +110,20 @@ public class WashroomService {
         return repository.findByStatusOrderByCreatedAtAsc(DONE);
     }
 
-    private WashroomItem modify(String id, Query query, Update update) {
-        WashroomItem result = mongo.findAndModify(query, update, FindAndModifyOptions.options().returnNew(true),
-                WashroomItem.class);
-        if (result == null) {
-            throw new WashroomStateException(findItem(id));
+    private WashroomItem check(String id, String by, Update update) {
+        WashroomItem result = modify(query(inState(id, DONE).and("doneBy").ne(by)), update);
+        if (result != null) {
+            return result;
         }
-        return result;
+        WashroomItem current = findItem(id);
+        if (current.getStatus() == DONE && Objects.equals(current.getDoneBy(), by)) {
+            throw new WashroomSelfCheckException();
+        }
+        throw new WashroomStateException(current);
+    }
+
+    private WashroomItem modify(Query query, Update update) {
+        return mongo.findAndModify(query, update, FindAndModifyOptions.options().returnNew(true), WashroomItem.class);
     }
 
     private WashroomItem findItem(String id) {

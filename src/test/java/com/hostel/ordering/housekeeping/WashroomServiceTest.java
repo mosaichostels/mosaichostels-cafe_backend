@@ -104,8 +104,46 @@ class WashroomServiceTest {
     }
 
     @Test
+    void verifyOwnWorkRefused() {
+        var done = item(DONE);
+        done.setDoneBy("admin");
+        when(repository.findById("item-1")).thenReturn(Optional.of(done));
+
+        assertThatThrownBy(() -> service.verify("item-1", "admin"))
+                .isInstanceOf(WashroomSelfCheckException.class)
+                .hasMessage("You cannot check a washroom you cleaned");
+        assertCheckQueryExcludes("admin");
+    }
+
+    @Test
+    void rejectOwnWorkRefused() {
+        var done = item(DONE);
+        done.setDoneBy("admin");
+        when(repository.findById("item-1")).thenReturn(Optional.of(done));
+
+        assertThatThrownBy(() -> service.reject("item-1", "Check the floor", "admin"))
+                .isInstanceOf(WashroomSelfCheckException.class)
+                .hasMessage("You cannot check a washroom you cleaned");
+        assertCheckQueryExcludes("admin");
+    }
+
+    @Test
+    void anotherAdminCanVerify() {
+        var verified = item(VERIFIED);
+        verified.setDoneBy("cleaner");
+        verified.setVerifiedBy("admin");
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(WashroomItem.class))).thenReturn(verified);
+
+        assertThat(service.verify("item-1", "admin")).isSameAs(verified);
+        assertCheckQueryExcludes("admin");
+        verifyNoInteractions(repository);
+    }
+
+    @Test
     void verifyTwiceSecondThrowsState() {
         var verified = item(VERIFIED);
+        verified.setDoneBy("admin2");
         when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
                 eq(WashroomItem.class))).thenReturn(verified, (WashroomItem) null);
         when(repository.findById("item-1")).thenReturn(Optional.of(verified));
@@ -194,6 +232,14 @@ class WashroomServiceTest {
 
         assertThat(service.listOpen()).containsExactly(open);
         assertThat(service.listAwaitingCheck()).containsExactly(done);
+    }
+
+    private void assertCheckQueryExcludes(String by) {
+        var query = ArgumentCaptor.forClass(Query.class);
+        verify(mongo).findAndModify(query.capture(), any(Update.class), any(FindAndModifyOptions.class),
+                eq(WashroomItem.class));
+        assertThat(query.getValue().getQueryObject()).containsEntry("_id", "item-1")
+                .containsEntry("status", DONE).containsEntry("doneBy", new Document("$ne", by));
     }
 
     private Document transitionFrom(WashroomStatus status) {

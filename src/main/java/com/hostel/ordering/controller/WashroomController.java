@@ -4,6 +4,7 @@ import com.hostel.ordering.housekeeping.WashroomItem;
 import com.hostel.ordering.housekeeping.WashroomItemRepository;
 import com.hostel.ordering.housekeeping.WashroomPhotoStore;
 import com.hostel.ordering.housekeeping.WashroomPhotoStore.PhotoTooLargeException;
+import com.hostel.ordering.housekeeping.WashroomSelfCheckException;
 import com.hostel.ordering.housekeeping.WashroomService;
 import com.hostel.ordering.housekeeping.WashroomStateException;
 import com.hostel.ordering.housekeeping.WashroomStatus;
@@ -107,6 +108,11 @@ public class WashroomController {
         service.remove(id);
         audit("WASHROOM_REMOVED", "Removed washroom item " + id);
         return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(WashroomSelfCheckException.class)
+    public ResponseEntity<Map<String, String>> selfCheckForbidden(WashroomSelfCheckException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ex.getMessage()));
     }
 
     @ExceptionHandler(WashroomStateException.class)

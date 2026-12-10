@@ -98,6 +98,17 @@ class WashroomControllerTest {
     }
 
     @Test
+    void selfVerify403() throws Exception {
+        when(items.findById("w1")).thenReturn(Optional.of(doneItem()));
+
+        mvc.perform(post("/washrooms/w1/verify")
+                        .principal(new TestingAuthenticationToken("hk1", null, "ROLE_ADMIN", "ROLE_HOUSEKEEPING")))
+                .andExpect(status().isForbidden())
+                .andExpect(content().json("{\"error\":\"You cannot check a washroom you cleaned\"}", true));
+        verifyNoInteractions(audit, notifier);
+    }
+
+    @Test
     void secondVerify409WithCurrentItem() throws Exception {
         item.setStatus(VERIFIED);
         item.setVerifiedBy("admin1");
