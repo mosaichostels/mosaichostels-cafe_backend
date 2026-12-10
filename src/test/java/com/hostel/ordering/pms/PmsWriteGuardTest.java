@@ -315,7 +315,7 @@ class PmsWriteGuardTest {
         EzeeGatewayTest.FakeTransport transport = new EzeeGatewayTest.FakeTransport();
         EzeeGateway gateway = gatewayWith(off, transport);
         assertNotSentFailureLeavesNoTrace(() -> {
-            gateway.json(EzeeFamily.POS2PMS, "postcharge", Map.of(), PmsPriority.HUB);
+            gateway.json(EzeeFamily.HOUSEKEEPING, "UpdateRoomStatus", Map.of(), PmsPriority.HUB);
             return new Moved("B1", "101");
         });
         assertTrue(transport.calls.isEmpty());
@@ -326,7 +326,7 @@ class PmsWriteGuardTest {
         EzeeGatewayTest.FakeTransport transport = new EzeeGatewayTest.FakeTransport();
         EzeeGateway gateway = gatewayWith(new PmsProperties(), transport);
         assertNotSentFailureLeavesNoTrace(() -> {
-            gateway.text(EzeeFamily.FINANCE, "NoSuchType", Map.of(), PmsPriority.HUB);
+            gateway.text(EzeeFamily.HOUSEKEEPING, "NoSuchType", Map.of(), PmsPriority.HUB);
             return new Moved("B1", "101");
         });
         assertNotSentFailureLeavesNoTrace(() -> {
@@ -342,7 +342,7 @@ class PmsWriteGuardTest {
         transport.failure = new IllegalStateException("socket reset");
         EzeeGateway gateway = gatewayWith(new PmsProperties(), transport);
         assertThrows(PmsUnconfirmedException.class, () -> run("k1", "B1", () -> {
-            gateway.text(EzeeFamily.POS2PMS, "postcharge", Map.of(), PmsPriority.HUB);
+            gateway.text(EzeeFamily.HOUSEKEEPING, "UpdateRoomStatus", Map.of(), PmsPriority.HUB);
             return new Moved("B1", "101");
         }));
         assertEquals(State.UNCONFIRMED, store.find("k1").getState());

@@ -6,6 +6,7 @@ public enum EzeeFamily {
     CONNECTIVITY(Auth.RES_REQUEST, "/pmsinterface/pms_connectivity.php"),
     KIOSK(Auth.RES_REQUEST, "/index.php/page/service.kioskconnectivity"),
     POS2PMS(Auth.XML, "/index.php/page/service.pos2pms"),
+    HOUSEKEEPING(Auth.BODY_AUTHCODE, null),
     VACATION_RENTAL(Auth.HEADER, "/channelbookings/vacation_rental.php"),
     FINANCE(Auth.BODY_AUTHCODE, null),
     GUEST_DB(Auth.BODY_AUTHKEY, "/index.php/page/service.guestdatabase");
@@ -35,6 +36,11 @@ public enum EzeeFamily {
                 if (requestType.startsWith("XERO_")) yield PAGE + "service.PMSAccountAPI";
                 throw new IllegalArgumentException("Unknown FINANCE request type");
             }
+            case HOUSEKEEPING -> switch (requestType) {
+                case "InhouseRoomStatus" -> PAGE + "service.hkinfoforkaterina";
+                case "UpdateRoomStatus" -> PAGE + "service.hkupdatestatus";
+                default -> throw new IllegalArgumentException("Unknown HOUSEKEEPING request type");
+            };
             // shortcut: getdataAPI.php documents XML bodies; P0 routes the path and sends the JSON shape, P5 settles the body.
             case CONNECTIVITY -> switch (requestType) {
                 case "HistoricalBookings", "Inventory", "Rate" -> "/pmsinterface/getdataAPI.php";
