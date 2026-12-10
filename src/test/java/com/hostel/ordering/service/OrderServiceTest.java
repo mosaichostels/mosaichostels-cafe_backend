@@ -116,6 +116,22 @@ class OrderServiceTest {
     }
 
     @Test
+    void updateStatus_syncsInventoryAfterSavingTheVoidNote() {
+        prepareStatusUpdate("DELIVERED", "CANCELLED");
+        order.setChargePostStatus("QUEUED");
+        when(ezeeChargePostService.voidPost(order)).thenReturn(order);
+
+        assertSame(order, chargeService().updateOrderStatus("order1", "CANCELLED", "admin", null));
+
+        InOrder calls = inOrder(orderRepository, inventoryService, ezeeChargePostService);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
+        calls.verify(ezeeChargePostService).voidPost(order);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
+    }
+
+    @Test
     void inventoryFailure_doesNotFailOrder() {
         CreateOrderRequest request = prepareOrderCreation();
         doThrow(new IllegalStateException("inventory unavailable")).when(inventoryService).syncSales("order1");
@@ -360,7 +376,9 @@ class OrderServiceTest {
 
         assertEquals("The selected guest is no longer in room 106. Search again.", ex.getMessage());
         assertEquals("FAILED", order.getChargePostStatus());
-        verify(orderRepository).save(order);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
         verify(ezeeClient, never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
 
@@ -623,7 +641,9 @@ class OrderServiceTest {
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("DELIVERED", result.getStatus());
-        org.mockito.Mockito.verify(orderRepository, org.mockito.Mockito.times(1)).save(existing);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(existing);
+        calls.verify(inventoryService).syncSales("order1");
     }
 
     @Test
@@ -728,6 +748,9 @@ class OrderServiceTest {
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals(List.of("a#0"), result.getChargePostedItems());
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(existing);
+        calls.verify(inventoryService).syncSales("order1");
     }
 
     @Test

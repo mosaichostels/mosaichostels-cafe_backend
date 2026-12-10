@@ -8,17 +8,21 @@ import com.hostel.ordering.model.InventoryEntry;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.model.OtherEssential;
+import com.hostel.ordering.pms.PmsDates;
 import com.hostel.ordering.repository.InventoryEntryRepository;
 import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OtherEssentialRepository;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -28,6 +32,8 @@ public class InventoryService {
     private static final Comparator<InventoryEntry> ENTRY_ORDER = Comparator
             .comparing(InventoryEntry::getCreatedAt)
             .thenComparing(InventoryEntry::getId);
+    private static final DateTimeFormatter COUNT_NOTE_DATE =
+            DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH).withZone(PmsDates.IST);
 
     private final InventoryEntryRepository inventoryEntryRepository;
     private final OtherEssentialRepository otherEssentialRepository;
@@ -100,13 +106,13 @@ public class InventoryService {
 
         Map<String, Long> desiredByItem = new LinkedHashMap<>();
         Map<String, String> orderItemNames = new HashMap<>();
-        boolean cancelled = "CANCELLED".equalsIgnoreCase(order.getStatus());
+        boolean checked = "CHECKED".equalsIgnoreCase(order.getStatus());
         if (order.getItems() != null) {
             for (OrderItem line : order.getItems()) {
                 String itemId = line.getMenuItemId();
                 desiredByItem.putIfAbsent(itemId, 0L);
                 Integer quantity = line.getQuantity();
-                if (!cancelled && "ESSENTIAL".equals(line.getType()) && quantity != null && quantity > 0) {
+                if (checked && "ESSENTIAL".equals(line.getType()) && quantity != null && quantity > 0) {
                     desiredByItem.merge(itemId, quantity.longValue(), Long::sum);
                     orderItemNames.putIfAbsent(itemId, line.getMenuItemName());
                 }
@@ -151,8 +157,11 @@ public class InventoryService {
                 }
                 if (diff != 0) {
                     String kind = diff > 0 ? "SALE" : "SALE_REVERSED";
-                    inventoryEntryRepository.save(systemEntry(orderId, itemId, item.getName(), kind,
-                            Math.toIntExact(Math.abs(diff))));
+                    String note = diff < 0 ? reversalNote(orderId, itemId, entries) : null;
+                    InventoryEntry entry = systemEntry(orderId, itemId, item.getName(), kind,
+                            Math.toIntExact(Math.abs(diff)));
+                    entry.setNote(note);
+                    inventoryEntryRepository.save(entry);
                 }
             } else if (diff > 0 && entries.stream().noneMatch(entry -> "UNTRACKED_SALE".equals(entry.getKind()))
                     && (!entries.isEmpty()
@@ -162,6 +171,20 @@ public class InventoryService {
                         Math.toIntExact(diff)));
             }
         }
+    }
+
+    private String reversalNote(String orderId, String itemId, List<InventoryEntry> entries) {
+        return entries.stream()
+                .filter(entry -> "SALE".equals(entry.getKind()))
+                .map(InventoryEntry::getCreatedAt)
+                .max(Long::compareTo)
+                .flatMap(saleAt -> inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc(itemId)
+                        .stream()
+                        .filter(entry -> "COUNT".equals(entry.getKind()) && entry.getCreatedAt() > saleAt)
+                        .findFirst())
+                .map(count -> "Order " + orderId + " left Checked after the count on "
+                        + COUNT_NOTE_DATE.format(Instant.ofEpochMilli(count.getCreatedAt())))
+                .orElse(null);
     }
 
     private static InventoryEntry systemEntry(String orderId, String itemId, String itemName, String kind,

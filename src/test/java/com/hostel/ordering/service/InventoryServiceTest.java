@@ -16,10 +16,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -234,33 +236,65 @@ class InventoryServiceTest {
         assertEquals(1, entries.get(0).getQuantity());
     }
 
-    @Test
-    void sync_cancelReversesAndReactivateRestores() {
+    @ParameterizedTest
+    @ValueSource(strings = {"ORDERED", "DELIVERED", "CANCELLED", "CUSTOM"})
+    void sync_salesFollowCheckedStatusWithoutDoubleCounting(String otherStatus) {
         when(otherEssentialRepository.findById("coke"))
                 .thenReturn(Optional.of(item("coke", "Coke", "Beverages")));
         Order order = order(line("coke", "ESSENTIAL", 3));
+        order.setStatus(otherStatus);
         firstCount("coke");
         List<InventoryEntry> entries = captureOrderEntries(order);
 
         inventoryService.syncSales(order.getId());
+        assertTrue(entries.isEmpty());
+        order.setStatus("cHeCkEd");
+        inventoryService.syncSales(order.getId());
+        inventoryService.syncSales(order.getId());
         assertEquals(1, entries.size());
-        order.setStatus("CANCELLED");
+        order.setStatus(otherStatus);
+        inventoryService.syncSales(order.getId());
         inventoryService.syncSales(order.getId());
         assertEquals(2, entries.size());
-        order.setStatus("ORDERED");
+        assertNull(entries.get(1).getNote());
+        order.setStatus("CHECKED");
         inventoryService.syncSales(order.getId());
-        assertEquals(3, entries.size());
-        order.setStatus("CANCELLED");
-        inventoryService.syncSales(order.getId());
-        assertEquals(4, entries.size());
         inventoryService.syncSales(order.getId());
 
-        assertEquals(List.of("SALE", "SALE_REVERSED", "SALE", "SALE_REVERSED"),
+        assertEquals(List.of("SALE", "SALE_REVERSED", "SALE"),
                 entries.stream().map(InventoryEntry::getKind).toList());
-        assertEquals(List.of(3, 3, 3, 3), entries.stream().map(InventoryEntry::getQuantity).toList());
-        assertEquals(0, entries.stream()
+        assertEquals(List.of(3, 3, 3), entries.stream().map(InventoryEntry::getQuantity).toList());
+        assertEquals(3, entries.stream()
                 .mapToInt(entry -> "SALE".equals(entry.getKind()) ? entry.getQuantity() : -entry.getQuantity())
                 .sum());
+    }
+
+    @Test
+    void sync_reversalNotesTheFirstCountStrictlyAfterTheLatestSale() {
+        when(otherEssentialRepository.findById("water"))
+                .thenReturn(Optional.of(item("water", "Water", "Beverages")));
+        Order order = order(line("water", "ESSENTIAL", 2));
+        order.setStatus("DELIVERED");
+        List<InventoryEntry> entries = captureOrderEntries(order);
+        long saleAt = Instant.parse("2026-12-04T08:00:00Z").toEpochMilli();
+        long countAt = Instant.parse("2026-12-04T08:35:00Z").toEpochMilli();
+        InventoryEntry latestSale = entry(saleAt, "SALE", 2);
+        latestSale.setOrderId(order.getId());
+        InventoryEntry earlierSale = entry(saleAt - 3000, "SALE", 2);
+        earlierSale.setOrderId(order.getId());
+        InventoryEntry earlierReversal = entry(saleAt - 2000, "SALE_REVERSED", 2);
+        earlierReversal.setOrderId(order.getId());
+        entries.addAll(List.of(latestSale, earlierSale, earlierReversal));
+        when(inventoryEntryRepository.findByItemIdOrderByCreatedAtAscIdAsc("water"))
+                .thenReturn(List.of(entry(saleAt - 1000, "COUNT", 10), entry(saleAt, "COUNT", 10),
+                        entry(countAt, "COUNT", 8), entry(countAt + 3600000, "COUNT", 8)));
+
+        inventoryService.syncSales(order.getId());
+
+        InventoryEntry reversal = entries.get(3);
+        assertEquals("SALE_REVERSED", reversal.getKind());
+        assertEquals(2, reversal.getQuantity());
+        assertEquals("Order order1 left Checked after the count on 4 Dec 2026, 14:05", reversal.getNote());
     }
 
     @Test
@@ -396,7 +430,6 @@ class InventoryServiceTest {
         when(otherEssentialRepository.findById("coke"))
                 .thenReturn(Optional.of(item("coke", "Coke", "Drinks")));
         Order order = order(line("coke", "ESSENTIAL", 2));
-        order.setStatus("DELIVERED");
         InventoryEntry sale = entry(160, "coke", "SALE", 2);
         sale.setOrderId(order.getId());
         when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
@@ -575,7 +608,7 @@ class InventoryServiceTest {
         Order order = new Order();
         order.setId("order1");
         order.setCreatedAt(150L);
-        order.setStatus("ORDERED");
+        order.setStatus("CHECKED");
         order.setItems(List.of(lines));
         return order;
     }

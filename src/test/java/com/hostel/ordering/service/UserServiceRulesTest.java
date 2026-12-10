@@ -6,6 +6,8 @@ import org.bson.Document;
 import com.hostel.ordering.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -68,6 +70,30 @@ class UserServiceRulesTest {
         assertThrows(IllegalArgumentException.class, () -> userService.createUser("a", "short", Set.of("ROLE_STAFF")));
         assertThrows(IllegalArgumentException.class, () -> userService.createUser("a", null, Set.of("ROLE_STAFF")));
         assertThrows(IllegalArgumentException.class, () -> userService.createUser("a", "longenough", Set.of()));
+        verify(userRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"system", "System", " SYSTEM "})
+    void createUser_rejectsReservedUsername(String username) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> userService.createUser(username, "longenough", Set.of("STAFF")));
+
+        assertEquals("The username \"system\" is reserved", e.getMessage());
+        verify(userRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"system", "System", " SYSTEM "})
+    void updateUser_rejectsRenameToReservedUsername(String username) {
+        User staff = user("2", "kitchen", "ROLE_STAFF");
+        when(userRepository.findById("2")).thenReturn(Optional.of(staff));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> userService.updateUser("2", username, null, Set.of("STAFF")));
+
+        assertEquals("The username \"system\" is reserved", e.getMessage());
+        assertEquals("kitchen", staff.getUsername());
         verify(userRepository, never()).save(any());
     }
 

@@ -7,6 +7,8 @@ import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -28,7 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -123,6 +127,19 @@ class AuthServiceRevocationTest {
         Long watermark = captor.getValue().getTokensValidFrom();
         assertNotNull(watermark);
         assertTrue(watermark >= before && watermark <= System.currentTimeMillis());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"system", "System", " SYSTEM "})
+    void registerInitialAdmin_rejectsReservedUsername(String username) {
+        authService.encoder = encoder;
+        when(userRepository.findByUsername(username)).thenReturn(Optional.empty());
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> authService.registerInitialAdmin(username, "longenough"));
+
+        assertEquals("The username \"system\" is reserved", e.getMessage());
+        verify(userRepository, never()).save(any());
     }
 
     @Test

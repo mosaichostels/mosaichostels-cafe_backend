@@ -248,6 +248,7 @@ public class OrderService {
                         if ("QUEUED".equals(updated.getChargePostStatus())) {
                             Order voided = ezeeChargePostService.voidPost(updated);
                             updated = orderRepository.save(voided);
+                            syncInventorySales(updated.getId());
                             if (!"VOIDED".equals(voided.getChargePostStatus())) {
                                 auditService.logAction("ORDER_CHARGEPOST_VOID_FAILED",
                                         "Failed to void eZee charge for " + updated.getBookingName() + ": " + voided.getChargePostError());
@@ -384,9 +385,7 @@ public class OrderService {
         Order saved;
         try {
             saved = orderRepository.save(result);
-            if (checked) {
-                syncInventorySales(saved.getId());
-            }
+            syncInventorySales(saved.getId());
         } catch (OptimisticLockingFailureException e) {
             log.warn("Chargepost save failed for order {} due to concurrent update", orderId);
             // Reload and return the current state rather than failing the request
@@ -456,6 +455,7 @@ public class OrderService {
                 log.warn("Chargepost progress changed during recovery for order {}", order.getId());
                 continue;
             }
+            syncInventorySales(order.getId());
             auditService.logAction("ORDER_CHARGEPOST_INTERRUPTED", "Charge post for order " + order.getId()
                     + " was interrupted; marked FAILED pending a folio check");
         }

@@ -164,6 +164,7 @@ public class AuthService {
     public void registerInitialAdmin(String username, String password) {
         User existing = userRepository.findByUsername(username).orElse(null);
         if (existing == null) {
+            UserService.rejectReservedUsername(username);
             User user = new User(username, encoder.encode(password), Set.of("ROLE_ADMIN"));
             user.setTokensValidFrom(System.currentTimeMillis());
             userRepository.save(user);

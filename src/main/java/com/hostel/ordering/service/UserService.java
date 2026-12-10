@@ -65,6 +65,12 @@ public class UserService {
         }
     }
 
+    static void rejectReservedUsername(String username) {
+        if (username != null && "system".equalsIgnoreCase(username.trim())) {
+            throw new IllegalArgumentException("The username \"system\" is reserved");
+        }
+    }
+
     private static boolean isAdmin(Set<String> roles) {
         return roles != null && (roles.contains("ROLE_ADMIN") || roles.contains("ROLE_SUPERADMIN"));
     }
@@ -93,6 +99,7 @@ public class UserService {
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("Username cannot be empty");
         }
+        rejectReservedUsername(username);
         requireStrongEnough(password);
         Set<String> cleanRoles = normalizeRoles(roles);
         String cleanUsername = username.trim();
@@ -135,6 +142,7 @@ public class UserService {
         if (newUsername == null || newUsername.isBlank()) {
             throw new IllegalArgumentException("Username cannot be empty");
         }
+        rejectReservedUsername(newUsername);
         String cleanUsername = newUsername.trim();
         Set<String> cleanRoles = normalizeRoles(roles);
         boolean changingPassword = newPassword != null && !newPassword.trim().isEmpty();
