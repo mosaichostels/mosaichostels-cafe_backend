@@ -1,6 +1,6 @@
 Read when: tracing a request, changing auth, orders, eZee posting, schedulers or data.
 Verified: 2026-11-17 on `main`
-Covers: src/main/java/com/hostel/ordering/pms/**/*.java, src/main/java/com/hostel/ordering/controller/**/*.java, src/main/java/com/hostel/ordering/service/**/*.java, src/main/java/com/hostel/ordering/config/**/*.java, src/main/java/com/hostel/ordering/model/**/*.java, src/main/java/com/hostel/ordering/repository/**/*.java
+Covers: src/main/java/com/hostel/ordering/pms/**/*.java, src/main/java/com/hostel/ordering/housekeeping/**/*.java, src/main/java/com/hostel/ordering/controller/**/*.java, src/main/java/com/hostel/ordering/service/**/*.java, src/main/java/com/hostel/ordering/config/**/*.java, src/main/java/com/hostel/ordering/model/**/*.java, src/main/java/com/hostel/ordering/repository/**/*.java
 
 # Architecture
 
@@ -22,6 +22,9 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 | `GET /pms/cleaning-tasks?date=` | ADMIN, HOUSEKEEPING (class-level `@PreAuthorize`; SUPERADMIN via hierarchy). Read-only list |
 | `GET /cleaning-list`, `POST /cleaning-list/{id}/done` | ADMIN, HOUSEKEEPING (Superadmin via hierarchy); Kitchen 403 |
 | `POST /cleaning-list`, `DELETE /cleaning-list/{id}` | ADMIN only (Housekeeping and Kitchen 403) |
+| `GET /washrooms` | ADMIN, HOUSEKEEPING (SUPERADMIN via hierarchy) |
+| `POST /washrooms/{id}/done` | HOUSEKEEPING only |
+| `POST /washrooms/{id}/verify`, `POST /washrooms/{id}/reject`, `DELETE /washrooms/{id}` | ADMIN (SUPERADMIN via hierarchy) |
 | `GET /app/android-version` | any authenticated (`anyRequest().authenticated()`; `AppVersionController`) |
 | `GET /pms/unconfirmed`, `POST /pms/unconfirmed/{idempotencyKey}/resolve` (body `{outcome: APPLIED\|NOT_APPLIED}`) | ADMIN (`@PreAuthorize`) |
 | POST/PUT/DELETE on `/config/categories`, `/config/dormitories`, `/config/statuses`, menu-items and other-essentials writes | ADMIN only |
@@ -121,3 +124,12 @@ The schedule itself (which task falls on which date) lives only in the Android a
 - Tick window and carry-over: a tick is accepted only for a submitted day from 31 days ago (`ScheduleService.LOOKBACK_DAYS = 31`) up to today, never a future date. Carry-over is computed by the app from `/schedule/days`: every unticked slot of a submitted day (daily tasks included) stays on housekeeping's list on later days until ticked, looking back 31 days; older leftovers drop off. A never-submitted day is not carried over. A leftover ticked today is stored against its original date with today's `doneAt`.
 - Push types: `CLEANING_LIST` to Housekeeping, combined wording `Today's cleaning: N bed(s), M task(s)`; `SCHEDULE_REMINDER` (title `Cleaning schedule`, body `Today's schedule has not been submitted.`) to Admin and Superadmin only. No guest data.
 - Reminder job (`ScheduleReminderTask`): cron `0 */10 9-11 * * *`, zone `Asia/Kolkata`. It claims one reminder per date, sends to Admin/SuperAdmin devices, and removes the inserted claim if no device accepted the push so a later run can retry. It only runs while the Space is awake.
+
+## Washroom items
+
+- Cleaning-list submit best-effort creates one washroom item per room group after saving beds and releasing the schedule day. The room group is the trimmed eZee room name with a trailing `-<digits>` bed suffix removed. Private and new room names without the suffix keep their own item. Washroom failures are logged and bed submissions still succeed.
+- `washroom_items` uses a sparse unique `openKey` index to deduplicate concurrent submissions. `OPEN` and `DONE` retain the key, verification unsets it, and rejection returns the item to `OPEN` with a reason. Updates and removal check the current state in MongoDB. Removing a bed leaves its washroom item in place.
+- `GET /washrooms` returns `open` and `awaitingCheck`. Housekeeping marks an item done with no request body or with an empty JSON object. Admin verifies the work or rejects it with a JSON `reason` of 1–200 characters after trimming. Wrong-state writes return 409 with `{error, item}`, unknown IDs return 404, and invalid rejection reasons return 400.
+- Verify and reject atomically require a `DONE` item whose `doneBy` differs from the reviewer. A self-check on a `DONE` item returns 403 with `{"error":"You cannot check a washroom you cleaned"}`.
+- `WASHROOM_DONE` goes to Admin and Superadmin. `WASHROOM_REJECTED` goes to Housekeeping. Both are ordinary pushes with `{type, itemId}` data. Successful verify, reject and remove operations log `WASHROOM_VERIFIED`, `WASHROOM_REJECTED` and `WASHROOM_REMOVED`. Audit failures leave the HTTP operation successful.
+- For the housekeeping rollout, back up the four legacy collections before using `scripts/housekeeping-return-cleanup.sh --cutoff YYYY-MM-DD` with `MONGODB_URI`. Add `--dry-run` to print matching counts. The script compares `cleaning_list.addedAt` to the cutoff at midnight Asia/Kolkata in epoch milliseconds and compares the string `date` in `schedule_days`, `schedule_ticks` and `schedule_reminders`. The cutoff day is retained.

@@ -145,13 +145,13 @@ class EzeeGatewayTest {
         String body = "{\"rooms\":[{\"note\":\"Error in minibar count\",\"ErrorCode\":\"611\"}],\"status\":\"active\"}";
         replyWith(body);
         assertEquals(mapper.readTree(body),
-                gateway.json(EzeeFamily.KIOSK, "FetchBookingRecord", Map.of(), PmsPriority.HUB));
+                gateway.json(EzeeFamily.HOUSEKEEPING, "InhouseRoomStatus", Map.of(), PmsPriority.HUB));
     }
 
     @Test
     void jsonWithoutErrorMarkerIsSuccess() {
         replyWith("{\"roomlist\":[{\"room\":\"101\"}],\"checkinguestlist\":[]}");
-        JsonNode n = gateway.json(EzeeFamily.KIOSK, "FetchBookingRecord", Map.of(), PmsPriority.HUB);
+        JsonNode n = gateway.json(EzeeFamily.HOUSEKEEPING, "InhouseRoomStatus", Map.of(), PmsPriority.HUB);
         assertEquals("101", n.path("roomlist").get(0).path("room").asText());
     }
 
@@ -344,10 +344,15 @@ class EzeeGatewayTest {
         assertEquals(BASE + "/index.php/page/service.posting", transport.last().url());
         gateway.text(EzeeFamily.FINANCE, "XERO_GET_RECEIPT_DATA", Map.of(), PmsPriority.HUB);
         assertEquals(BASE + "/index.php/page/service.PMSAccountAPI", transport.last().url());
+        gateway.text(EzeeFamily.HOUSEKEEPING, "UpdateRoomStatus", Map.of(), PmsPriority.HUB);
+        assertEquals(BASE + "/index.php/page/service.hkupdatestatus", transport.last().url());
+
         assertEquals("/index.php/page/service.voucher", EzeeFamily.FINANCE.pathFor("HotelExpenses"));
+        assertEquals("/index.php/page/service.hkinfoforkaterina", EzeeFamily.HOUSEKEEPING.pathFor("InhouseRoomStatus"));
         assertEquals("/pmsinterface/getdataAPI.php", EzeeFamily.CONNECTIVITY.pathFor("Inventory"));
         assertEquals("/pmsinterface/getdataAPI.php", EzeeFamily.CONNECTIVITY.pathFor("Rate"));
         assertEquals("/pmsinterface/pms_connectivity.php", EzeeFamily.CONNECTIVITY.pathFor("UpdateAvailability"));
+        assertThrows(IllegalArgumentException.class, () -> EzeeFamily.HOUSEKEEPING.pathFor("Nope"));
     }
 
     @Test
@@ -394,6 +399,9 @@ class EzeeGatewayTest {
                 () -> gateway.text(EzeeFamily.FINANCE, "Nope", Map.of(), PmsPriority.HUB));
         assertFalse(e.isSent());
         assertNull(e.getCause());
+        e = assertThrows(PmsUpstreamException.class,
+                () -> gateway.json(EzeeFamily.HOUSEKEEPING, "Nope", Map.of(), PmsPriority.HUB));
+        assertFalse(e.isSent());
         assertTrue(transport.calls.isEmpty());
         assertEquals(0, limiter.usedInWindow());
     }
@@ -522,7 +530,7 @@ class EzeeGatewayTest {
     @Test
     void jsonArrayIsSuccessAndBareScalarIsNotJson() {
         replyWith("[]");
-        assertTrue(gateway.json(EzeeFamily.KIOSK, "FetchBookingRecord", Map.of(), PmsPriority.HUB).isArray());
+        assertTrue(gateway.json(EzeeFamily.HOUSEKEEPING, "InhouseRoomStatus", Map.of(), PmsPriority.HUB).isArray());
         replyWith("101,MARKER-GUEST-Asha,450.00");
         assertThrows(PmsUpstreamException.class,
                 () -> gateway.json(EzeeFamily.FINANCE, "RetrieveBills", Map.of(), PmsPriority.HUB));

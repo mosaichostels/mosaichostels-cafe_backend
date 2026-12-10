@@ -21,10 +21,11 @@ Base package `src/main/java/com/hostel/ordering/` (all paths below relative to i
 | `exception/` | `GlobalExceptionHandler`, `ChargeUnconfirmedException` |
 
 Other paths:
-- `src/main/resources/`: `application-prod.yml` (only config; no base `application.yml`), `mongodb-init.js` (manual seed script: categories, dormitories; run by hand, not by the app)
+- `src/main/resources/`: `application-prod.yml` (production config), `mongodb-init.js` (manual seed script for categories and dormitories)
 - `src/test/java/com/hostel/ordering/`: mirrors packages; no `src/test/resources`
 - `scripts/promote-superadmin.sh`: sets one user to `ROLE_SUPERADMIN` and bumps `tokensValidFrom` (needs `MONGODB_URI`, `mongosh`)
 - `scripts/migrate-staff-to-kitchen.sh`: rewrites `ROLE_STAFF`/`STAFF` to `ROLE_KITCHEN` in every user's roles, also drops the unused `cleaning_assignments` collection, `--dry-run` supported (needs `MONGODB_URI`, `mongosh`)
+- `scripts/housekeeping-return-cleanup.sh` clears pre-cutoff cleaning and schedule records. It takes `MONGODB_URI`, a required `--cutoff` and optional `--dry-run`.
 - `.github/workflows/sync_to_hf.yml`: CI + deploy. `Dockerfile`, `pom.xml`, `README.md` (HF front matter)
 - `.claude/settings.json`: tracked hooks (GOTCHAS.md). Codex guard and post-edit hooks run from the managed machine-wide `/etc/codex/hooks.json` (GOTCHAS.md). `target/`: build output, ignored
 

@@ -6,13 +6,14 @@
       "verified_commit": "2026-11-17 on `main`",
       "covers": [
         "src/main/java/com/hostel/ordering/pms/**/*.java",
+        "src/main/java/com/hostel/ordering/housekeeping/**/*.java",
         "src/main/java/com/hostel/ordering/controller/**/*.java",
         "src/main/java/com/hostel/ordering/service/**/*.java",
         "src/main/java/com/hostel/ordering/config/**/*.java",
         "src/main/java/com/hostel/ordering/model/**/*.java",
         "src/main/java/com/hostel/ordering/repository/**/*.java"
       ],
-      "tokens_est": 5586
+      "tokens_est": 6156
     },
     {
       "file": "COMMANDS.md",
@@ -118,7 +119,7 @@
         "docs/agent/**",
         "AGENTS.md"
       ],
-      "tokens_est": 2340
+      "tokens_est": 2513
     },
     {
       "file": "STRUCTURE.md",
@@ -131,7 +132,7 @@
         "scripts/**",
         "pom.xml"
       ],
-      "tokens_est": 695
+      "tokens_est": 725
     },
     {
       "file": "TESTING.md",
