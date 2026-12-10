@@ -16,6 +16,9 @@ public class CreateOrderRequest {
     @NotBlank(message = "Dormitory is required")
     private String dormitory;
 
+    @Size(max = 300, message = "Kitchen instructions must be at most 300 characters")
+    private String kitchenInstructions;
+
     @NotEmpty(message = "Items list cannot be empty")
     @Size(max = 50, message = "Too many items in order (max 50)")
     private List<OrderItem> items;
@@ -38,6 +41,14 @@ public class CreateOrderRequest {
 
     public void setDormitory(String dormitory) {
         this.dormitory = dormitory;
+    }
+
+    public String getKitchenInstructions() {
+        return kitchenInstructions;
+    }
+
+    public void setKitchenInstructions(String kitchenInstructions) {
+        this.kitchenInstructions = kitchenInstructions;
     }
 
     public List<OrderItem> getItems() {

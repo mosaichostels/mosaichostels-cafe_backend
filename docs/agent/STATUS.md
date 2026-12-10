@@ -3,6 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
+- 2026-12-10: Order creation accepts optional `kitchenInstructions` (300 characters max). It strips surrounding whitespace and stores blank or omitted text as null. Order responses include the field.
 - 2026-12-08 Post Charge requires the selected guest's folio. Missing and blank folios return HTTP 400 before any order claim or eZee call. Reservation remains optional.
 - Charge safety (2026-12-08): Post Charge verifies the chosen occupant, Mongo records each line before sending, CHECKED orders are locked, and FCM registration and logout update individual user fields. The full offline test run reported 336 cases, 0 failures and 8 loopback socket errors in the sandbox.
 - Charge and token audit (2026-12-08): unknown `AddExtraCharge` replies require folio verification, generic status updates reject `CHECKED`, and new users start with a token watermark. `mvn -B -o test`: 324 tests, 0 failures, 0 errors.
