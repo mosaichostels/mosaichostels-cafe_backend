@@ -1,8 +1,5 @@
 package com.hostel.ordering.housekeeping;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
@@ -22,8 +19,6 @@ public class WashroomItem {
     private long createdAt;
     private String doneBy;
     private Long doneAt;
-    private String photoId;
-    private List<String> previousPhotoIds = new ArrayList<>();
     private String rejectReason;
     private String rejectedBy;
     private Long rejectedAt;

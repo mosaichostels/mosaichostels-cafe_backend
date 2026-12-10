@@ -21,7 +21,7 @@ Base package `src/main/java/com/hostel/ordering/` (all paths below relative to i
 | `exception/` | `GlobalExceptionHandler`, `ChargeUnconfirmedException` |
 
 Other paths:
-- `src/main/resources/`: `application.yml` (multipart size limits), `application-prod.yml` (production config), `mongodb-init.js` (manual seed script for categories and dormitories)
+- `src/main/resources/`: `application-prod.yml` (production config), `mongodb-init.js` (manual seed script for categories and dormitories)
 - `src/test/java/com/hostel/ordering/`: mirrors packages; no `src/test/resources`
 - `scripts/promote-superadmin.sh`: sets one user to `ROLE_SUPERADMIN` and bumps `tokensValidFrom` (needs `MONGODB_URI`, `mongosh`)
 - `scripts/migrate-staff-to-kitchen.sh`: rewrites `ROLE_STAFF`/`STAFF` to `ROLE_KITCHEN` in every user's roles, also drops the unused `cleaning_assignments` collection, `--dry-run` supported (needs `MONGODB_URI`, `mongosh`)

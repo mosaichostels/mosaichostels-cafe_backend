@@ -1,9 +1,6 @@
 package com.hostel.ordering.controller;
 
 import com.hostel.ordering.housekeeping.WashroomItem;
-import com.hostel.ordering.housekeeping.WashroomItemRepository;
-import com.hostel.ordering.housekeeping.WashroomPhotoStore;
-import com.hostel.ordering.housekeeping.WashroomPhotoStore.PhotoTooLargeException;
 import com.hostel.ordering.housekeeping.WashroomSelfCheckException;
 import com.hostel.ordering.housekeeping.WashroomService;
 import com.hostel.ordering.housekeeping.WashroomStateException;
@@ -11,7 +8,6 @@ import com.hostel.ordering.housekeeping.WashroomStatus;
 import com.hostel.ordering.model.ErrorResponse;
 import com.hostel.ordering.service.AuditService;
 import com.hostel.ordering.service.CleaningNotifier;
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -25,7 +21,6 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/washrooms")
@@ -34,16 +29,11 @@ public class WashroomController {
     private static final Logger log = LoggerFactory.getLogger(WashroomController.class);
 
     private final WashroomService service;
-    private final WashroomItemRepository items;
-    private final WashroomPhotoStore photos;
     private final CleaningNotifier notifier;
     private final AuditService auditService;
 
-    public WashroomController(WashroomService service, WashroomItemRepository items, WashroomPhotoStore photos,
-            CleaningNotifier notifier, AuditService auditService) {
+    public WashroomController(WashroomService service, CleaningNotifier notifier, AuditService auditService) {
         this.service = service;
-        this.items = items;
-        this.photos = photos;
         this.notifier = notifier;
         this.auditService = auditService;
     }
@@ -57,30 +47,10 @@ public class WashroomController {
 
     @PostMapping("/{id}/done")
     @PreAuthorize("hasRole('HOUSEKEEPING')")
-    public ItemResponse done(@PathVariable String id, @RequestPart(value = "photo", required = false) MultipartFile photo,
-            Authentication authentication) throws IOException {
-        if (photo == null) {
-            throw new IllegalArgumentException("A washroom photo is required");
-        }
-        WashroomItem item = service.markDone(id, photo.getBytes(), authentication.getName());
+    public ItemResponse done(@PathVariable String id, Authentication authentication) {
+        WashroomItem item = service.markDone(id, authentication.getName());
         notifier.washroomDone(item.getId(), item.getDormName(), item.getDoneBy());
         return ItemResponse.from(item);
-    }
-
-    @GetMapping("/{id}/photo")
-    @PreAuthorize("hasAnyRole('ADMIN','HOUSEKEEPING')")
-    public ResponseEntity<byte[]> photo(@PathVariable String id) {
-        WashroomItem item = items.findById(id)
-                .orElseThrow(() -> new NoSuchElementException("Washroom item not found"));
-        if (item.getPhotoId() == null) {
-            throw new NoSuchElementException("Washroom photo not found");
-        }
-        var photo = photos.load(item.getPhotoId())
-                .orElseThrow(() -> new NoSuchElementException("Washroom photo not found"));
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                .contentType(MediaType.parseMediaType(photo.contentType()))
-                .body(photo.bytes());
     }
 
     @PostMapping("/{id}/verify")
@@ -128,11 +98,6 @@ public class WashroomController {
                 .body(new ErrorResponse(ex.getMessage()));
     }
 
-    @ExceptionHandler(PhotoTooLargeException.class)
-    public ResponseEntity<ErrorResponse> photoTooLarge(PhotoTooLargeException ex) {
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(new ErrorResponse(ex.getMessage()));
-    }
-
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> badRequestBody() {
         return ResponseEntity.badRequest().body(new ErrorResponse("Expected a JSON object with a rejection reason"));
@@ -147,12 +112,12 @@ public class WashroomController {
     }
 
     public record ItemResponse(String id, String dormName, WashroomStatus status, String doneBy, Long doneAt,
-            String rejectReason, String rejectedBy, String verifiedBy, Long verifiedAt, boolean hasPhoto) {
+            String rejectReason, String rejectedBy, String verifiedBy, Long verifiedAt) {
 
         private static ItemResponse from(WashroomItem item) {
             return new ItemResponse(item.getId(), item.getDormName(), item.getStatus(), item.getDoneBy(),
                     item.getDoneAt(), item.getRejectReason(), item.getRejectedBy(), item.getVerifiedBy(),
-                    item.getVerifiedAt(), item.getPhotoId() != null);
+                    item.getVerifiedAt());
         }
     }
 }

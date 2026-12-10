@@ -21,7 +21,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 | `GET /pms/cleaning-tasks?date=` | ADMIN, HOUSEKEEPING (class-level `@PreAuthorize`; SUPERADMIN via hierarchy). Read-only list |
 | `GET /cleaning-list`, `POST /cleaning-list/{id}/done` | ADMIN, HOUSEKEEPING (Superadmin via hierarchy); Kitchen 403 |
 | `POST /cleaning-list`, `DELETE /cleaning-list/{id}` | ADMIN only (Housekeeping and Kitchen 403) |
-| `GET /washrooms`, `GET /washrooms/{id}/photo` | ADMIN, HOUSEKEEPING (SUPERADMIN via hierarchy) |
+| `GET /washrooms` | ADMIN, HOUSEKEEPING (SUPERADMIN via hierarchy) |
 | `POST /washrooms/{id}/done` | HOUSEKEEPING only |
 | `POST /washrooms/{id}/verify`, `POST /washrooms/{id}/reject`, `DELETE /washrooms/{id}` | ADMIN (SUPERADMIN via hierarchy) |
 | `GET /app/android-version` | any authenticated (`anyRequest().authenticated()`; `AppVersionController`) |
@@ -108,13 +108,11 @@ The schedule itself (which task falls on which date) lives only in the Android a
 - Push types: `CLEANING_LIST` to Housekeeping, combined wording `Today's cleaning: N bed(s), M task(s)`; `SCHEDULE_REMINDER` (title `Cleaning schedule`, body `Today's schedule has not been submitted.`) to Admin and Superadmin only. No guest data.
 - Reminder job (`ScheduleReminderTask`): cron `0 */10 9-11 * * *`, zone `Asia/Kolkata`. It claims one reminder per date, sends to Admin/SuperAdmin devices, and removes the inserted claim if no device accepted the push so a later run can retry. It only runs while the Space is awake.
 
-## Washroom items and photos
+## Washroom items
 
 - Cleaning-list submit best-effort creates one washroom item per room group after saving beds and releasing the schedule day. The room group is the trimmed eZee room name with a trailing `-<digits>` bed suffix removed. Private and new room names without the suffix keep their own item. Washroom failures are logged and bed submissions still succeed.
 - `washroom_items` uses a sparse unique `openKey` index to deduplicate concurrent submissions. `OPEN` and `DONE` retain the key, verification unsets it, and rejection returns the item to `OPEN` with a reason. Updates and removal check the current state in MongoDB. Removing a bed leaves its washroom item in place.
-- `WashroomPhotoStore` accepts up to 1,048,576 bytes and checks the JPEG or PNG signature. `washroom_photos` is a dedicated GridFS bucket. `WashroomPhotoCleanupTask` runs at 03:30 India time and uses GridFS deletion for uploads older than 14 days. Expired photos leave the washroom item available for review.
-- `GET /washrooms` returns `open` and `awaitingCheck`. Done requires multipart part `photo`. Reject takes a JSON `reason` of 1–200 characters after trimming. Wrong-state writes return 409 with `{error, item}`, unknown IDs return 404, and bad photo bytes or rejection reasons return 400. Multipart caps are 1 MB per file and 2 MB per request in `application.yml`, with JSON 413 responses for oversized uploads.
-- The photo route uses the stored content type and `Cache-Control: private, no-store`. `hasPhoto` means the item has a photo reference. The photo route returns 404 if the photo is absent or expired, and verify and reject remain available.
+- `GET /washrooms` returns `open` and `awaitingCheck`. Housekeeping marks an item done with no request body or with an empty JSON object. Admin verifies the work or rejects it with a JSON `reason` of 1–200 characters after trimming. Wrong-state writes return 409 with `{error, item}`, unknown IDs return 404, and invalid rejection reasons return 400.
 - Verify and reject atomically require a `DONE` item whose `doneBy` differs from the reviewer. A self-check on a `DONE` item returns 403 with `{"error":"You cannot check a washroom you cleaned"}`.
 - `WASHROOM_DONE` goes to Admin and Superadmin. `WASHROOM_REJECTED` goes to Housekeeping. Both are ordinary pushes with `{type, itemId}` data. Successful verify, reject and remove operations log `WASHROOM_VERIFIED`, `WASHROOM_REJECTED` and `WASHROOM_REMOVED`. Audit failures leave the HTTP operation successful.
 - For the housekeeping rollout, back up the four legacy collections before using `scripts/housekeeping-return-cleanup.sh --cutoff YYYY-MM-DD` with `MONGODB_URI`. Add `--dry-run` to print matching counts. The script compares `cleaning_list.addedAt` to the cutoff at midnight Asia/Kolkata in epoch milliseconds and compares the string `date` in `schedule_days`, `schedule_ticks` and `schedule_reminders`. The cutoff day is retained.

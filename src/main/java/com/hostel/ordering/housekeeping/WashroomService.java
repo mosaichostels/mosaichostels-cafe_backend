@@ -25,12 +25,10 @@ import static org.springframework.data.mongodb.core.query.Query.query;
 public class WashroomService {
     private final WashroomItemRepository repository;
     private final MongoTemplate mongo;
-    private final WashroomPhotoStore photos;
 
-    public WashroomService(WashroomItemRepository repository, MongoTemplate mongo, WashroomPhotoStore photos) {
+    public WashroomService(WashroomItemRepository repository, MongoTemplate mongo) {
         this.repository = repository;
         this.mongo = mongo;
-        this.photos = photos;
     }
 
     public int ensureOpenItems(List<BedInput> beds, String by) {
@@ -58,21 +56,16 @@ public class WashroomService {
         return created;
     }
 
-    public WashroomItem markDone(String id, byte[] photo, String by) {
+    public WashroomItem markDone(String id, String by) {
         WashroomItem current = findItem(id);
         if (current.getStatus() != OPEN) {
             throw new WashroomStateException(current);
         }
 
-        String oldPhotoId = current.getPhotoId();
-        String photoId = photos.store(photo, id);
         var update = new Update().set("status", DONE).set("doneBy", by)
-                .set("doneAt", System.currentTimeMillis()).set("photoId", photoId).unset("rejectReason");
-        if (oldPhotoId != null) {
-            update.push("previousPhotoIds", oldPhotoId);
-        }
-        // Match the photo too in case the item was completed and rejected during this upload.
-        WashroomItem result = modify(query(inState(id, OPEN).and("photoId").is(oldPhotoId)), update);
+                .set("doneAt", System.currentTimeMillis()).unset("rejectReason");
+        // Match the last completion in case the item was completed and rejected since we read it.
+        WashroomItem result = modify(query(inState(id, OPEN).and("doneAt").is(current.getDoneAt())), update);
         if (result == null) {
             throw new WashroomStateException(findItem(id));
         }

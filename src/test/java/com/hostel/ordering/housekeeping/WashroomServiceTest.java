@@ -32,8 +32,7 @@ import static org.mockito.Mockito.when;
 class WashroomServiceTest {
     private final WashroomItemRepository repository = mock(WashroomItemRepository.class);
     private final MongoTemplate mongo = mock(MongoTemplate.class);
-    private final WashroomPhotoStore photos = mock(WashroomPhotoStore.class);
-    private final WashroomService service = new WashroomService(repository, mongo, photos);
+    private final WashroomService service = new WashroomService(repository, mongo);
 
     @Test
     void submitCreatesOneItemPerDorm() {
@@ -98,9 +97,9 @@ class WashroomServiceTest {
     void markDoneFromDoneThrowsState() {
         WashroomItem current = item(DONE);
         when(repository.findById("item-1")).thenReturn(Optional.of(current));
-        assertThatThrownBy(() -> service.markDone("item-1", new byte[]{1}, "hk"))
+        assertThatThrownBy(() -> service.markDone("item-1", "hk"))
                 .isInstanceOfSatisfying(WashroomStateException.class, ex -> assertThat(ex.getCurrent()).isSameAs(current));
-        verifyNoInteractions(photos, mongo);
+        verifyNoInteractions(mongo);
     }
 
     @Test
@@ -153,9 +152,8 @@ class WashroomServiceTest {
     }
 
     @Test
-    void rejectSetsOpenWithReasonAndKeepsPhotoInHistory() {
+    void rejectSetsOpenWithReason() {
         var rejected = item(OPEN);
-        rejected.setPhotoId("old-photo");
         when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
                 eq(WashroomItem.class))).thenReturn(rejected);
 
@@ -164,26 +162,23 @@ class WashroomServiceTest {
         var set = update.get("$set", Document.class);
         assertThat(set).containsEntry("status", OPEN).containsEntry("rejectReason", "Check the floor")
                 .containsEntry("rejectedBy", "admin").containsKey("rejectedAt");
-        assertThat(set).doesNotContainKeys("photoId", "openKey", "doneAt");
+        assertThat(set).doesNotContainKeys("openKey", "doneAt");
         assertThat(update).doesNotContainKey("$unset");
     }
 
     @Test
-    void freshDonePreservesRejectedPhotoAndClearsReason() {
+    void freshDoneMatchesLastCompletionAndClearsReason() {
         var rejected = item(OPEN);
-        rejected.setPhotoId("old-photo");
+        rejected.setDoneAt(1L);
         when(repository.findById("item-1")).thenReturn(Optional.of(rejected));
-        byte[] newPhoto = {1};
-        when(photos.store(newPhoto, "item-1")).thenReturn("new-photo");
         var done = item(DONE);
         when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
                 eq(WashroomItem.class))).thenReturn(done);
 
-        assertThat(service.markDone("item-1", newPhoto, "hk")).isSameAs(done);
-        var update = transitionFrom(OPEN);
-        assertThat(update.get("$push", Document.class)).containsEntry("previousPhotoIds", "old-photo");
+        assertThat(service.markDone("item-1", "hk")).isSameAs(done);
+        var update = transitionFrom(OPEN, new Document("doneAt", 1L));
         assertThat(update.get("$set", Document.class)).containsEntry("status", DONE)
-                .containsEntry("photoId", "new-photo").containsEntry("doneBy", "hk").containsKey("doneAt");
+                .containsEntry("doneBy", "hk").containsKey("doneAt");
         assertThat(update.get("$unset", Document.class)).containsKey("rejectReason");
     }
 
@@ -191,7 +186,7 @@ class WashroomServiceTest {
     void lostDoneRaceReportsCurrentItem() {
         var nowDone = item(DONE);
         when(repository.findById("item-1")).thenReturn(Optional.of(item(OPEN)), Optional.of(nowDone));
-        assertThatThrownBy(() -> service.markDone("item-1", new byte[]{1}, "hk"))
+        assertThatThrownBy(() -> service.markDone("item-1", "hk"))
                 .isInstanceOfSatisfying(WashroomStateException.class, ex -> assertThat(ex.getCurrent()).isSameAs(nowDone));
     }
 
@@ -243,11 +238,16 @@ class WashroomServiceTest {
     }
 
     private Document transitionFrom(WashroomStatus status) {
+        return transitionFrom(status, new Document());
+    }
+
+    private Document transitionFrom(WashroomStatus status, Document expectedCriteria) {
         var query = ArgumentCaptor.forClass(Query.class);
         var update = ArgumentCaptor.forClass(Update.class);
         var options = ArgumentCaptor.forClass(FindAndModifyOptions.class);
         verify(mongo).findAndModify(query.capture(), update.capture(), options.capture(), eq(WashroomItem.class));
-        assertThat(query.getValue().getQueryObject()).containsEntry("_id", "item-1").containsEntry("status", status);
+        assertThat(query.getValue().getQueryObject()).containsEntry("_id", "item-1")
+                .containsEntry("status", status).containsAllEntriesOf(expectedCriteria);
         assertThat(options.getValue().isReturnNew()).isTrue();
         return update.getValue().getUpdateObject();
     }
