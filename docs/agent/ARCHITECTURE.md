@@ -15,6 +15,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 | `GET /config`, `GET /menu-items/**`, `GET /other-essentials/**` | public |
 | `GET /orders`, `/orders/{id}`, `PUT /orders/{id}/status` | ADMIN, KITCHEN, STAFF (STAFF only for the rollout window) |
 | `DELETE /orders`, `/orders/{id}`; `POST /orders/{id}/chargepost`; `GET /orders/{id}/ezee-candidates` | ADMIN only (OrderController:93,108,175,202) |
+| `GET /inventory`, `POST /inventory/entries`, `GET /inventory/{itemId}/history` | ADMIN (SUPERADMIN via hierarchy) |
 | `POST /users/me/register-fcm` | any authenticated |
 | `/users` CRUD, `/audit`, `GET /pms/status` | SUPERADMIN only (Admin gets 403) |
 | `GET /pms/housekeeping/rooms` | ADMIN, HOUSEKEEPING (class-level; SUPERADMIN via hierarchy) |
@@ -46,7 +47,11 @@ On order creation, create replay, and status saves, `OrderService` calls `syncSa
 
 Each entry is saved individually so a later sync can complete a partial write. Syncs are serialised within one JVM. Multiple backend instances would require a database-level guard. Inventory writes are best effort after the order save. `OrderService` logs failures and attempts an `INVENTORY_WRITE_FAILED` audit entry. Order deletion preserves the inventory log.
 
-The first count and the first count after an `UNTRACKED_SALE` establish new baselines. Other counts compare the physical count with the prior count plus deliveries and signed corrections, less take-outs and net sales. Inventory HTTP routes are planned for Task 3.
+The first count and the first count after an `UNTRACKED_SALE` establish new baselines. Other counts compare the physical count with the prior count plus deliveries and signed corrections, less take-outs and net sales.
+
+- `GET /inventory` returns HTTP 200 with a list of `InventoryRow` records that includes drinks with `tracked: false`.
+- `POST /inventory/entries` accepts `{itemId, kind, quantity, note}` and returns HTTP 201 with the saved `InventoryEntry`. The authenticated username sets `createdBy`. Bean validation and service validation errors return HTTP 400.
+- `GET /inventory/{itemId}/history` returns HTTP 200 with `InventoryHistory`, including newest-first entries and count reconciliations. Unknown items return HTTP 400. Entries are append-only.
 
 ## Order idempotency and concurrency
 `Idempotency-Key` on create is stored on the order plus `IdempotencyRecord` (TTL). Prices are always re-read from DB. Status updates send `{status, expectedVersion}`, and Mongo saves use `Order.version` to guard concurrent writes. Only successful charge posting sets `CHECKED`. The status endpoint locks a `CHECKED` order against all status changes, including cancellation. Charge removal is manual in eZee.
