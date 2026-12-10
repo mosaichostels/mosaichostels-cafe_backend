@@ -28,12 +28,14 @@ class OrderCreateIdempotencyTest {
     FCMNotificationService fcm = mock(FCMNotificationService.class);
     AuditService audit = mock(AuditService.class);
     DormitoryService dormitories = mock(DormitoryService.class);
+    InventoryService inventoryService = mock(InventoryService.class);
     OrderService service;
     CreateOrderRequest request = new CreateOrderRequest();
 
     @BeforeEach
     void setUp() {
-        service = new OrderService(orderRepository, fcm, audit, null, null, null, null, null, null, dormitories);
+        service = new OrderService(orderRepository, fcm, audit, null, null, null, null, null, null,
+                dormitories, inventoryService);
         when(dormitories.getAllDormitories()).thenReturn(List.of(new Dormitory("Dorm")));
         request.setBookingName("Joy");
         request.setDormitory("Dorm");
@@ -54,13 +56,14 @@ class OrderCreateIdempotencyTest {
     }
 
     @Test
-    void aRetryOfAnOrderThatAlreadyExistsReturnsItWithoutSavingAnother() {
+    void replayedCreate_syncsInventory() {
         Order existing = new Order();
         existing.setId("o1");
         when(orderRepository.findByIdempotencyKey("k1")).thenReturn(Optional.of(existing));
 
         assertSame(existing, service.createOrder(request, "GUEST", "k1"));
         verify(orderRepository, never()).save(any());
+        verify(inventoryService).syncSales(existing.getId());
         verifyNoInteractions(fcm);
     }
 
@@ -72,7 +75,7 @@ class OrderCreateIdempotencyTest {
         when(orderRepository.save(any(Order.class))).thenThrow(new DuplicateKeyException("dup"));
 
         assertSame(winner, service.createOrder(request, "GUEST", "k1"));
-        verifyNoInteractions(fcm);
+        verifyNoInteractions(fcm, inventoryService);
     }
 
     @Test

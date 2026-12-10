@@ -15,6 +15,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 | `GET /config`, `GET /menu-items/**`, `GET /other-essentials/**` | public |
 | `GET /orders`, `/orders/{id}`, `PUT /orders/{id}/status` | ADMIN, KITCHEN, STAFF (STAFF only for the rollout window) |
 | `DELETE /orders`, `/orders/{id}`; `POST /orders/{id}/chargepost`; `GET /orders/{id}/ezee-candidates` | ADMIN only (OrderController:93,108,175,202) |
+| `GET /inventory`, `POST /inventory/entries`, `GET /inventory/{itemId}/history` | ADMIN (SUPERADMIN via hierarchy) |
 | `POST /users/me/register-fcm` | any authenticated |
 | `/users` CRUD, `/audit`, `GET /pms/status` | SUPERADMIN only (Admin gets 403) |
 | `GET /pms/housekeeping/rooms` | ADMIN, HOUSEKEEPING (class-level; SUPERADMIN via hierarchy) |
@@ -37,6 +38,20 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 
 ## Category rename
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
+
+## Beverage inventory
+
+`InventoryService` appends admin movements and counts to `inventory_entries` with server timestamps and item-name snapshots. The compound index covers `itemId` and `createdAt`, and reads order entries by timestamp then ID. Non-deleted essentials in Beverages are tracked regardless of availability. Summary and history retain entries when a drink leaves that category or is removed.
+
+On order creation, create replay, status updates, final charge-post saves, cancellation void-note saves and stale charge-post recovery, `OrderService` calls `syncSales` with the order ID. The sync reloads the saved order and compares each item's desired quantity with its net sales on the order. While the order is `CHECKED` (case-insensitive), desired quantity is the sum of positive essential quantities. Every other status has a desired quantity of zero. For a tracked item without entries on the order, the sync requires a first `COUNT` and an order creation timestamp at or after that count. It writes a `SALE` for a positive difference or a `SALE_REVERSED` for a negative difference. When the item has a count strictly after its latest sale on the order, the reversal's note names the order and the first such count in IST. For an untracked item with inventory history, the sync writes at most one `UNTRACKED_SALE` per order and item, and only when the desired quantity exceeds net sales (`SALE` minus `SALE_REVERSED`), with the difference as the marker quantity. System entries carry an item-name snapshot, order ID, server timestamp and creator `system`. User creation and renaming reserve that username case-insensitively after trimming, including when creating the initial admin.
+
+Each entry is saved individually so a later sync can complete a partial write. Syncs are serialised within one JVM. Multiple backend instances would require a database-level guard. Inventory writes are best effort after the order save. `OrderService` logs failures and attempts an `INVENTORY_WRITE_FAILED` audit entry. Order deletion preserves the inventory log.
+
+The first count and the first count after an `UNTRACKED_SALE` establish new baselines. Other counts compare the physical count with the prior count plus deliveries and signed corrections, less take-outs and net sales.
+
+- `GET /inventory` returns HTTP 200 with a list of `InventoryRow` records that includes drinks with `tracked: false`.
+- `POST /inventory/entries` accepts `{itemId, kind, quantity, note}` and returns HTTP 201 with the saved `InventoryEntry`. The authenticated username sets `createdBy`. Bean validation and service validation errors return HTTP 400.
+- `GET /inventory/{itemId}/history` returns HTTP 200 with `InventoryHistory`, including newest-first entries and count reconciliations. Unknown items return HTTP 400. Entries are append-only.
 
 ## Order idempotency and concurrency
 `POST /orders` accepts optional `kitchenInstructions` and validates the submitted string at 300 characters. Order creation strips surrounding whitespace and stores blank or omitted text as null. `Order` responses expose the stored value as `kitchenInstructions`.

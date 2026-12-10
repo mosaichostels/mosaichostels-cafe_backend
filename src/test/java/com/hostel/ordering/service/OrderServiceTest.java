@@ -8,6 +8,8 @@ import com.hostel.ordering.model.Dormitory;
 import com.hostel.ordering.model.MenuItem;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.OrderItem;
+import com.hostel.ordering.model.OrderStatusConfig;
+import com.hostel.ordering.model.OtherEssential;
 import com.hostel.ordering.repository.MenuItemRepository;
 import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OtherEssentialRepository;
@@ -16,7 +18,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,7 +34,10 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -70,6 +77,9 @@ class OrderServiceTest {
     @Mock
     DormitoryService dormitoryService;
 
+    @Mock
+    InventoryService inventoryService;
+
     @InjectMocks
     OrderService orderService;
 
@@ -79,7 +89,121 @@ class OrderServiceTest {
     void setUp() {
         order = new Order();
         order.setItems(new ArrayList<>());
-        orderService = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService);
+        orderService = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+    }
+
+    @Test
+    void createOrder_syncsInventoryAfterSave() {
+        CreateOrderRequest request = prepareOrderCreation();
+
+        Order result = chargeService().createOrder(request, "Guest", "key1");
+
+        assertSame(order, result);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(any(Order.class));
+        calls.verify(inventoryService).syncSales("order1");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DELIVERED, cancelled", "cancelled, ORDERED", "cancelled, CANCELLED", "ORDERED, DELIVERED"})
+    void updateStatus_syncsInventoryAfterEverySave(String oldStatus, String newStatus) {
+        prepareStatusUpdate(oldStatus, newStatus);
+
+        assertSame(order, chargeService().updateOrderStatus("order1", newStatus, "admin", null));
+
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
+    }
+
+    @Test
+    void updateStatus_syncsInventoryAfterSavingTheVoidNote() {
+        prepareStatusUpdate("DELIVERED", "CANCELLED");
+        order.setChargePostStatus("QUEUED");
+        when(ezeeChargePostService.voidPost(order)).thenReturn(order);
+
+        assertSame(order, chargeService().updateOrderStatus("order1", "CANCELLED", "admin", null));
+
+        InOrder calls = inOrder(orderRepository, inventoryService, ezeeChargePostService);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
+        calls.verify(ezeeChargePostService).voidPost(order);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
+    }
+
+    @Test
+    void inventoryFailure_doesNotFailOrder() {
+        CreateOrderRequest request = prepareOrderCreation();
+        doThrow(new IllegalStateException("inventory unavailable")).when(inventoryService).syncSales("order1");
+
+        assertSame(order, chargeService().createOrder(request, "Guest", "key1"));
+
+        verify(auditService).logAction(eq("INVENTORY_WRITE_FAILED"), contains("order1"));
+        verify(fcmNotificationService).sendNewOrderNotification(order);
+    }
+
+    @Test
+    void inventoryAndItsAuditFailure_doNotFailStatusUpdate() {
+        prepareStatusUpdate("DELIVERED", "CANCELLED");
+        doThrow(new IllegalStateException("inventory unavailable")).when(inventoryService).syncSales("order1");
+        doThrow(new IllegalStateException("audit unavailable")).when(auditService)
+                .logAction(eq("INVENTORY_WRITE_FAILED"), contains("order1"));
+
+        assertSame(order, chargeService().updateOrderStatus("order1", "CANCELLED", "admin", null));
+
+        verify(auditService).logAction(eq("INVENTORY_WRITE_FAILED"), contains("order1"));
+        verify(fcmNotificationService).sendOrderCancelledNotification(order);
+    }
+
+    @Test
+    void deleteOrder_neverTouchesInventory() {
+        order.setId("order1");
+        order.setStatus("DELIVERED");
+        when(orderRepository.findById("order1")).thenReturn(Optional.of(order));
+
+        chargeService().deleteOrder("order1");
+
+        verify(orderRepository).delete(order);
+        verifyNoInteractions(inventoryService);
+    }
+
+    @Test
+    void deleteAllOrders_neverTouchesInventory() {
+        order.setStatus("DELIVERED");
+        when(orderRepository.findAll()).thenReturn(List.of(order));
+
+        assertEquals(1, chargeService().deleteAllOrders());
+
+        verify(orderRepository).deleteAll(List.of(order));
+        verifyNoInteractions(inventoryService);
+    }
+
+    private CreateOrderRequest prepareOrderCreation() {
+        OtherEssential water = new OtherEssential();
+        water.setId("water");
+        water.setName("Water");
+        water.setPrice(20.0);
+        water.setCategory("Beverages");
+        when(otherEssentialRepository.findById("water")).thenReturn(Optional.of(water));
+        when(dormitoryService.getAllDormitories()).thenReturn(List.of(new Dormitory("Dorm")));
+
+        CreateOrderRequest request = new CreateOrderRequest();
+        request.setBookingName("Guest");
+        request.setDormitory("Dorm");
+        request.setItems(List.of(chargeItem("water")));
+        order.setId("order1");
+        when(orderRepository.save(any(Order.class))).thenReturn(order);
+        return request;
+    }
+
+    private void prepareStatusUpdate(String oldStatus, String newStatus) {
+        order.setId("order1");
+        order.setStatus(oldStatus);
+        when(orderRepository.findById("order1")).thenReturn(Optional.of(order));
+        when(orderRepository.save(order)).thenReturn(order);
+        when(orderStatusService.getAllStatuses())
+                .thenReturn(List.of(new OrderStatusConfig(newStatus, newStatus, "green", false)));
     }
 
     @Test
@@ -152,7 +276,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_byName_returnsMatchingRowsCaseInsensitive() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         LinkedHashMap<String, String> row1 = new LinkedHashMap<>();
         row1.put("guestname", "Mr. Joy");
@@ -176,7 +300,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_blankName_returnsWholeRoomlist() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         LinkedHashMap<String, String> row1 = new LinkedHashMap<>();
         row1.put("guestname", "Mr. Joy");
@@ -193,7 +317,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_ezeeThrows_surfacesUnavailableInsteadOfEmptyList() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         when(ezeeClient.postForRoomRows(org.mockito.ArgumentMatchers.argThat(
                 m -> m != null && "roomlist".equals(m.get("oprn")))))
@@ -253,7 +377,9 @@ class OrderServiceTest {
 
         assertEquals("The selected guest is no longer in room 106. Search again.", ex.getMessage());
         assertEquals("FAILED", order.getChargePostStatus());
-        verify(orderRepository).save(order);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(order);
+        calls.verify(inventoryService).syncSales("order1");
         verify(ezeeClient, never()).postExtraCharge(any(), any(), any(), any(), any(), any());
     }
 
@@ -358,7 +484,7 @@ class OrderServiceTest {
         OrderService service = new OrderService(orderRepository, fcmNotificationService, auditService,
                 orderStatusService, menuItemRepository, otherEssentialRepository,
                 new EzeeChargePostService(ezeeClient, "FOOD", "ESSENTIAL"),
-                ezeeClient, idempotencyService, dormitoryService);
+                ezeeClient, idempotencyService, dormitoryService, inventoryService);
         return new OrderController(service, auditService, null);
     }
 
@@ -402,7 +528,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_ezeeAccepts_savesQueuedAndSetsChecked() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -423,13 +549,15 @@ class OrderServiceTest {
 
         assertEquals("QUEUED", result.getChargePostStatus());
         assertEquals("CHECKED", result.getStatus());
-        org.mockito.Mockito.verify(orderRepository, org.mockito.Mockito.times(1)).save(existing);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(existing);
+        calls.verify(inventoryService).syncSales("order1");
     }
 
     @Test
     void deliveredSendsNoPush() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
         Order existing = new Order();
         existing.setId("o1");
         existing.setBookingName("Guest");
@@ -448,7 +576,7 @@ class OrderServiceTest {
     @ValueSource(strings = {"CHECKED", "checked", " CHECKED "})
     void updateOrderStatus_rejectsCheckedWithoutSaving(String status) {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
         lenient().when(orderStatusService.getAllStatuses()).thenReturn(List.of(
                 new com.hostel.ordering.model.OrderStatusConfig("CHECKED", "Checked", "green", false)));
 
@@ -462,7 +590,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_matchingVersionSaves() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
         Order existing = new Order();
         existing.setVersion(4L);
         existing.setBookingName("Guest");
@@ -477,7 +605,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_staleVersionHasNoSideEffects() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
         Order existing = new Order();
         existing.setVersion(5L);
         when(orderStatusService.getAllStatuses()).thenReturn(List.of(
@@ -493,7 +621,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_ezeeRejects_savesFailedAndLeavesStatusUnchanged() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -514,13 +642,15 @@ class OrderServiceTest {
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals("DELIVERED", result.getStatus());
-        org.mockito.Mockito.verify(orderRepository, org.mockito.Mockito.times(1)).save(existing);
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(existing);
+        calls.verify(inventoryService).syncSales("order1");
     }
 
     @Test
     void postChargeForOrder_alreadyQueued_returnsUnchangedWithoutCallingEzee() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -544,7 +674,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_unknownOrder_returnsNull() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         when(orderRepository.findById("missing")).thenReturn(java.util.Optional.empty());
 
@@ -556,7 +686,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_toCancelled_chargeNotQueued_doesNotCallVoid() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -574,7 +704,7 @@ class OrderServiceTest {
 
     private OrderService chargeService() {
         return new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
     }
 
     @Test
@@ -619,6 +749,9 @@ class OrderServiceTest {
 
         assertEquals("FAILED", result.getChargePostStatus());
         assertEquals(List.of("a#0"), result.getChargePostedItems());
+        InOrder calls = inOrder(orderRepository, inventoryService);
+        calls.verify(orderRepository).save(existing);
+        calls.verify(inventoryService).syncSales("order1");
     }
 
     @Test
