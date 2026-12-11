@@ -27,7 +27,8 @@ class StaleChargePostRecoveryTest {
         stuck.setChargePostReservation("1002");
         stuck.setChargePostedItems(List.of("a#0", "UNCONFIRMED:b#1"));
         when(repo.findStaleChargePosts(anyLong())).thenReturn(List.of(stuck));
-        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null, inventory);
+        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null,
+                inventory, mock(KitchenHoursService.class));
 
         svc.recoverStaleChargePosts();
 
@@ -50,7 +51,8 @@ class StaleChargePostRecoveryTest {
         stuck.setChargePostStatus("IN_PROGRESS");
         stuck.setChargePostedItems(new ArrayList<>(List.of("a#0")));
         when(repo.findStaleChargePosts(anyLong())).thenReturn(List.of(stuck));
-        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null, inventory);
+        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null,
+                inventory, mock(KitchenHoursService.class));
 
         svc.recoverStaleChargePosts();
 
@@ -70,7 +72,8 @@ class StaleChargePostRecoveryTest {
         stuck.setId("o1");
         when(repo.findStaleChargePosts(anyLong())).thenReturn(List.of(stuck));
         when(repo.save(stuck)).thenThrow(new OptimisticLockingFailureException("version changed"));
-        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null, inventory);
+        OrderService svc = new OrderService(repo, null, audit, null, null, null, null, null, null, null,
+                inventory, mock(KitchenHoursService.class));
 
         svc.recoverStaleChargePosts();
 

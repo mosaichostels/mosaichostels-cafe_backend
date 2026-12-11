@@ -47,6 +47,7 @@ public class OrderService {
     private final IdempotencyService idempotencyService;
     private final DormitoryService dormitoryService;
     private final InventoryService inventoryService;
+    private final KitchenHoursService kitchenHoursService;
 
     public OrderService(OrderRepository orderRepository,
                         FCMNotificationService fcmNotificationService,
@@ -58,7 +59,8 @@ public class OrderService {
                         EzeeClient ezeeClient,
                         IdempotencyService idempotencyService,
                         DormitoryService dormitoryService,
-                        InventoryService inventoryService) {
+                        InventoryService inventoryService,
+                        KitchenHoursService kitchenHoursService) {
         this.orderRepository = orderRepository;
         this.fcmNotificationService = fcmNotificationService;
         this.auditService = auditService;
@@ -70,10 +72,15 @@ public class OrderService {
         this.idempotencyService = idempotencyService;
         this.dormitoryService = dormitoryService;
         this.inventoryService = inventoryService;
+        this.kitchenHoursService = kitchenHoursService;
     }
 
     public Order createOrder(CreateOrderRequest request, String createdBy) {
         return createOrder(request, createdBy, null);
+    }
+
+    public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey) {
+        return createOrder(request, createdBy, idempotencyKey, false);
     }
 
     /**
@@ -82,7 +89,7 @@ public class OrderService {
      * identical requests - gets the original order back instead of a second one. A crash before
      * the save leaves nothing behind, so a retry simply creates it.
      */
-    public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey) {
+    public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey, boolean staff) {
         boolean keyed = idempotencyKey != null && !idempotencyKey.isBlank();
         if (keyed) {
             Order existing = orderRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
@@ -112,6 +119,12 @@ public class OrderService {
         }
 
         repriceOrder(order);
+        if (!staff && order.getItems().stream().anyMatch(item -> "MENU".equals(item.getType()))) {
+            KitchenHoursService.Status hours = kitchenHoursService.getHours();
+            if (!hours.openNow()) {
+                throw new IllegalArgumentException("Kitchen is closed. Food can be ordered from " + hours.open() + ".");
+            }
+        }
         order.setCreatedAt(System.currentTimeMillis());
         order.setUpdatedAt(System.currentTimeMillis());
         String byUser = (createdBy != null && !createdBy.isEmpty()) ? createdBy : "Guest";

@@ -5,11 +5,13 @@ import com.hostel.ordering.dto.CreateOrderRequest;
 import com.hostel.ordering.ezee.EzeeChargePostService;
 import com.hostel.ordering.ezee.RoomQueryResult;
 import com.hostel.ordering.model.Dormitory;
+import com.hostel.ordering.model.KitchenHours;
 import com.hostel.ordering.model.MenuItem;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.model.OrderStatusConfig;
 import com.hostel.ordering.model.OtherEssential;
+import com.hostel.ordering.repository.KitchenHoursRepository;
 import com.hostel.ordering.repository.MenuItemRepository;
 import com.hostel.ordering.repository.OrderRepository;
 import com.hostel.ordering.repository.OtherEssentialRepository;
@@ -26,6 +28,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.OptimisticLockingFailureException;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -83,13 +88,19 @@ class OrderServiceTest {
     @InjectMocks
     OrderService orderService;
 
+    @Mock
+    KitchenHoursRepository kitchenHoursRepository;
+
+    private KitchenHoursService kitchenHoursService;
     private Order order;
 
     @BeforeEach
     void setUp() {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC);
+        kitchenHoursService = new KitchenHoursService(kitchenHoursRepository, auditService, clock);
         order = new Order();
         order.setItems(new ArrayList<>());
-        orderService = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+        orderService = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
     }
 
     @Test
@@ -276,7 +287,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_byName_returnsMatchingRowsCaseInsensitive() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         LinkedHashMap<String, String> row1 = new LinkedHashMap<>();
         row1.put("guestname", "Mr. Joy");
@@ -300,7 +311,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_blankName_returnsWholeRoomlist() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         LinkedHashMap<String, String> row1 = new LinkedHashMap<>();
         row1.put("guestname", "Mr. Joy");
@@ -317,7 +328,7 @@ class OrderServiceTest {
 
     @Test
     void searchEzeeCandidates_ezeeThrows_surfacesUnavailableInsteadOfEmptyList() {
-        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+        OrderService svc = new OrderService(null, null, null, null, menuItemRepository, otherEssentialRepository, null, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         when(ezeeClient.postForRoomRows(org.mockito.ArgumentMatchers.argThat(
                 m -> m != null && "roomlist".equals(m.get("oprn")))))
@@ -484,7 +495,7 @@ class OrderServiceTest {
         OrderService service = new OrderService(orderRepository, fcmNotificationService, auditService,
                 orderStatusService, menuItemRepository, otherEssentialRepository,
                 new EzeeChargePostService(ezeeClient, "FOOD", "ESSENTIAL"),
-                ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
         return new OrderController(service, auditService, null);
     }
 
@@ -528,7 +539,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_ezeeAccepts_savesQueuedAndSetsChecked() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -557,7 +568,7 @@ class OrderServiceTest {
     @Test
     void deliveredSendsNoPush() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
         Order existing = new Order();
         existing.setId("o1");
         existing.setBookingName("Guest");
@@ -576,7 +587,7 @@ class OrderServiceTest {
     @ValueSource(strings = {"CHECKED", "checked", " CHECKED "})
     void updateOrderStatus_rejectsCheckedWithoutSaving(String status) {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
         lenient().when(orderStatusService.getAllStatuses()).thenReturn(List.of(
                 new com.hostel.ordering.model.OrderStatusConfig("CHECKED", "Checked", "green", false)));
 
@@ -590,7 +601,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_matchingVersionSaves() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
         Order existing = new Order();
         existing.setVersion(4L);
         existing.setBookingName("Guest");
@@ -605,7 +616,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_staleVersionHasNoSideEffects() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
         Order existing = new Order();
         existing.setVersion(5L);
         when(orderStatusService.getAllStatuses()).thenReturn(List.of(
@@ -621,7 +632,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_ezeeRejects_savesFailedAndLeavesStatusUnchanged() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -650,7 +661,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_alreadyQueued_returnsUnchangedWithoutCallingEzee() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -674,7 +685,7 @@ class OrderServiceTest {
     @Test
     void postChargeForOrder_unknownOrder_returnsNull() {
         OrderService svc = new OrderService(orderRepository, null, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         when(orderRepository.findById("missing")).thenReturn(java.util.Optional.empty());
 
@@ -686,7 +697,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_toCancelled_chargeNotQueued_doesNotCallVoid() {
         OrderService svc = new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
 
         Order existing = new Order();
         existing.setId("order1");
@@ -704,7 +715,7 @@ class OrderServiceTest {
 
     private OrderService chargeService() {
         return new OrderService(orderRepository, fcmNotificationService, auditService, orderStatusService,
-                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService);
+                menuItemRepository, otherEssentialRepository, ezeeChargePostService, ezeeClient, idempotencyService, dormitoryService, inventoryService, kitchenHoursService);
     }
 
     @Test
@@ -814,16 +825,88 @@ class OrderServiceTest {
         assertNull(saved.getKitchenInstructions());
     }
 
-    private CreateOrderRequest validCreateRequest() {
+    @Test
+    void guestMenuOrderIsRejectedWhenKitchenIsClosed() {
+        stubMenuItem();
+        CreateOrderRequest request = createRequest();
+        request.getItems().get(0).setType("ESSENTIAL");
+        when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(closedKitchenHours()));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> chargeService().createOrder(request, "GUEST", null, false));
+
+        assertEquals("Kitchen is closed. Food can be ordered from 09:00.", error.getMessage());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void guestEssentialsOrderIsAcceptedWhenKitchenIsClosed() {
+        CreateOrderRequest request = createRequest();
+        request.getItems().get(0).setType("MENU");
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(closedKitchenHours()));
+        OtherEssential essential = new OtherEssential();
+        essential.setName("Water");
+        essential.setPrice(20.0);
+        when(menuItemRepository.findById("item1")).thenReturn(Optional.empty());
+        when(otherEssentialRepository.findById("item1")).thenReturn(Optional.of(essential));
+
+        Order saved = chargeService().createOrder(request, "GUEST", null, false);
+
+        assertEquals("ESSENTIAL", saved.getItems().get(0).getType());
+        verify(orderRepository).save(saved);
+        verifyNoInteractions(kitchenHoursRepository);
+    }
+
+    @Test
+    void staffMenuOrderIsAcceptedWhenKitchenIsClosed() {
+        CreateOrderRequest request = validCreateRequest();
+        lenient().when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(closedKitchenHours()));
+
+        Order saved = chargeService().createOrder(request, "kitchen-user", null, true);
+
+        assertEquals("MENU", saved.getItems().get(0).getType());
+        verify(orderRepository).save(saved);
+        verifyNoInteractions(kitchenHoursRepository);
+    }
+
+    @Test
+    void replayReturnsPreviouslySavedMenuOrderBeforeCheckingKitchenHours() {
+        CreateOrderRequest request = new CreateOrderRequest();
         OrderItem item = new OrderItem();
-        item.setMenuItemId("item1");
-        item.setQuantity(1);
+        item.setType("MENU");
+        request.setItems(List.of(item));
+        order.setItems(request.getItems());
+        when(orderRepository.findByIdempotencyKey("key1")).thenReturn(Optional.of(order));
+        lenient().when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(closedKitchenHours()));
+
+        assertSame(order, chargeService().createOrder(request, "GUEST", "key1", false));
+        verify(orderRepository, never()).save(any());
+        verifyNoInteractions(kitchenHoursRepository);
+    }
+
+    private KitchenHours closedKitchenHours() {
+        return new KitchenHours("kitchen-hours", true, "09:00", "17:00");
+    }
+
+    private CreateOrderRequest validCreateRequest() {
+        stubMenuItem();
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        return createRequest();
+    }
+
+    private void stubMenuItem() {
         MenuItem menuItem = new MenuItem();
         menuItem.setName("Tea");
         menuItem.setPrice(100.0);
         when(menuItemRepository.findById("item1")).thenReturn(Optional.of(menuItem));
+    }
+
+    private CreateOrderRequest createRequest() {
+        OrderItem item = new OrderItem();
+        item.setMenuItemId("item1");
+        item.setQuantity(1);
         when(dormitoryService.getAllDormitories()).thenReturn(List.of(new Dormitory("Dorm")));
-        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateOrderRequest req = new CreateOrderRequest();
         req.setBookingName("Joy");

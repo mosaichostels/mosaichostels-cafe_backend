@@ -125,11 +125,11 @@ class OrderControllerDeleteTest {
     @Test
     void createOrderPassesTheClientKeyToTheService() {
         when(orderService.createOrder(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.eq("k1"))).thenReturn(new com.hostel.ordering.model.Order());
+                org.mockito.ArgumentMatchers.eq("k1"), eq(false))).thenReturn(new com.hostel.ordering.model.Order());
 
         assertEquals(201, controller.createOrder(new com.hostel.ordering.dto.CreateOrderRequest(), "k1", authentication)
                 .getStatusCode().value());
         verify(orderService).createOrder(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.eq("k1"));
+                org.mockito.ArgumentMatchers.eq("k1"), eq(false));
     }
 }

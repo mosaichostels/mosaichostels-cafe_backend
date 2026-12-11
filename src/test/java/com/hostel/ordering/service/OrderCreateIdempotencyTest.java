@@ -35,7 +35,7 @@ class OrderCreateIdempotencyTest {
     @BeforeEach
     void setUp() {
         service = new OrderService(orderRepository, fcm, audit, null, null, null, null, null, null,
-                dormitories, inventoryService);
+                dormitories, inventoryService, mock(KitchenHoursService.class));
         when(dormitories.getAllDormitories()).thenReturn(List.of(new Dormitory("Dorm")));
         request.setBookingName("Joy");
         request.setDormitory("Dorm");

@@ -8,15 +8,20 @@ import com.hostel.ordering.service.ConfirmTokenService;
 import com.hostel.ordering.service.OrderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/orders")
 public class OrderController {
+
+    private static final Set<String> KITCHEN_HOURS_STAFF_ROLES =
+            Set.of("ROLE_KITCHEN", "ROLE_ADMIN", "ROLE_SUPERADMIN", "ROLE_STAFF");
 
     private final OrderService orderService;
     private final AuditService auditService;
@@ -37,7 +42,11 @@ public class OrderController {
         // The key is stored on the order itself (unique index), so a retry returns the original
         // order whatever happened to the first response.
         String createdBy = getAuthenticatedUser(authentication);
-        Order created = orderService.createOrder(request, createdBy, idempotencyKey);
+        boolean staff = authentication != null && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken)
+                && authentication.getAuthorities().stream()
+                        .anyMatch(authority -> KITCHEN_HOURS_STAFF_ROLES.contains(authority.getAuthority()));
+        Order created = orderService.createOrder(request, createdBy, idempotencyKey, staff);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 

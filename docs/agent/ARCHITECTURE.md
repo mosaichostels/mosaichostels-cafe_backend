@@ -27,6 +27,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 | `POST /washrooms/{id}/verify`, `POST /washrooms/{id}/reject`, `DELETE /washrooms/{id}` | ADMIN (SUPERADMIN via hierarchy) |
 | `GET /app/android-version` | any authenticated (`anyRequest().authenticated()`; `AppVersionController`) |
 | `GET /pms/unconfirmed`, `POST /pms/unconfirmed/{idempotencyKey}/resolve` (body `{outcome: APPLIED\|NOT_APPLIED}`) | ADMIN (`@PreAuthorize`) |
+| `PUT /config/kitchen-hours` | ADMIN (SUPERADMIN via hierarchy) |
 | POST/PUT/DELETE on `/config/categories`, `/config/dormitories`, `/config/statuses`, menu-items and other-essentials writes | ADMIN only |
 | everything else | authenticated |
 
@@ -37,7 +38,7 @@ Flow: `request -> RateLimitFilter / AuthTokenFilter (SecurityConfig) -> controll
 - `LoginThrottle`: per-account login guessing. `RateLimitFilter` (60s window, in-memory, max 10000 keys): `POST /orders` 30/min, `POST /auth/login` 10/min; key = JWT user else client IP (X-Forwarded-For trusted only if peer is private/loopback).
 
 ## Collections (@Document)
-`orders` (unique sparse index on idempotency key; compound `status_createdAt`), `users` (unique username), `menu_items`, `other_essentials`, `categories`, `dormitories`, `order_status_config`, `audit_logs`, `idempotency_keys` (TTL 3600 s), `pms_write_claims` (below), `cleaning_list` (one document per bed, unique compound index `room_unit_unique` on `roomId`+`unitId`). The old `cleaning_assignments` collection is no longer read or written by the code; `scripts/migrate-staff-to-kitchen.sh` drops it (`--dry-run` only counts it; back up first).
+`orders` (unique sparse index on idempotency key; compound `status_createdAt`), `users` (unique username), `menu_items`, `other_essentials`, `categories`, `dormitories`, `order_status_config`, `kitchen_hours` (singleton), `audit_logs`, `idempotency_keys` (TTL 3600 s), `pms_write_claims` (below), `cleaning_list` (one document per bed, unique compound index `room_unit_unique` on `roomId`+`unitId`). The old `cleaning_assignments` collection is no longer read or written by the code; `scripts/migrate-staff-to-kitchen.sh` drops it (`--dry-run` only counts it; back up first).
 
 ## Category rename
 Items store their category by name: `CategoryService` update (:72-82) `updateMulti`s the new name into `menu_items` or `other_essentials` (by category type), then renumbers `showOrder`. Test: `CategoryRenameCascadeTest`.
@@ -55,6 +56,12 @@ The first count and the first count after an `UNTRACKED_SALE` establish new base
 - `GET /inventory` returns HTTP 200 with a list of `InventoryRow` records that includes drinks with `tracked: false`.
 - `POST /inventory/entries` accepts `{itemId, kind, quantity, note}` and returns HTTP 201 with the saved `InventoryEntry`. The authenticated username sets `createdBy`. Bean validation and service validation errors return HTTP 400.
 - `GET /inventory/{itemId}/history` returns HTTP 200 with `InventoryHistory`, including newest-first entries and count reconciliations. Unknown items return HTTP 400. Entries are append-only.
+
+## Kitchen hours
+
+Public `GET /config` includes `kitchenHours` with `enabled`, `open`, `close` and `openNow`. An absent singleton means disabled, with null times and `openNow: true`. Admin `PUT /config/kitchen-hours` accepts distinct `HH:mm` opening and closing times, preserves omitted times when disabling, and logs `KITCHEN_HOURS_UPDATED`. The daily IST window includes opening time, excludes closing time and crosses midnight when closing time is earlier.
+
+`POST /orders` checks the hours after repricing new guest orders that contain a MENU line. Essentials-only orders, authenticated Kitchen/Admin/SuperAdmin/legacy Staff orders and idempotent replays bypass the check.
 
 ## Order idempotency and concurrency
 `POST /orders` accepts optional `kitchenInstructions` and validates the submitted string at 300 characters. Order creation strips surrounding whitespace and stores blank or omitted text as null. `Order` responses expose the stored value as `kitchenInstructions`.

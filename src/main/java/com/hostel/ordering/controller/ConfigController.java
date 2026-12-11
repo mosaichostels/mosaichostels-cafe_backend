@@ -1,10 +1,12 @@
 package com.hostel.ordering.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.hostel.ordering.model.Category;
 import com.hostel.ordering.model.Dormitory;
 import com.hostel.ordering.model.OrderStatusConfig;
 import com.hostel.ordering.service.CategoryService;
 import com.hostel.ordering.service.DormitoryService;
+import com.hostel.ordering.service.KitchenHoursService;
 import com.hostel.ordering.service.OrderStatusService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,13 +22,16 @@ public class ConfigController {
     private final CategoryService categoryService;
     private final DormitoryService dormitoryService;
     private final OrderStatusService orderStatusService;
+    private final KitchenHoursService kitchenHoursService;
 
     public ConfigController(CategoryService categoryService,
                             DormitoryService dormitoryService,
-                            OrderStatusService orderStatusService) {
+                            OrderStatusService orderStatusService,
+                            KitchenHoursService kitchenHoursService) {
         this.categoryService = categoryService;
         this.dormitoryService = dormitoryService;
         this.orderStatusService = orderStatusService;
+        this.kitchenHoursService = kitchenHoursService;
     }
 
     @GetMapping
@@ -44,8 +49,30 @@ public class ConfigController {
         List<Category> essentialCategories = categoryService.getEssentialCategories();
         config.put("categories", menuCategories);
         config.put("essentialCategories", essentialCategories);
+        config.put("kitchenHours", kitchenHoursService.getHours());
 
         return ResponseEntity.ok(config);
+    }
+
+    @PutMapping("/kitchen-hours")
+    @PreAuthorize("hasRole('ADMIN')")
+    public KitchenHoursService.Status updateKitchenHours(@RequestBody JsonNode body) {
+        JsonNode enabled = body.path("enabled");
+        if (!enabled.isBoolean()) {
+            throw new IllegalArgumentException("Enabled must be a boolean.");
+        }
+        return kitchenHoursService.update(enabled.booleanValue(),
+                optionalKitchenTime(body.path("open")), optionalKitchenTime(body.path("close")));
+    }
+
+    private String optionalKitchenTime(JsonNode time) {
+        if (time.isMissingNode() || time.isNull()) {
+            return null;
+        }
+        if (!time.isTextual()) {
+            throw new IllegalArgumentException("Opening and closing times must use HH:mm format.");
+        }
+        return time.textValue();
     }
 
     @PostMapping("/categories")

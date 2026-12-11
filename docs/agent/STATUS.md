@@ -3,6 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
+- 2026-12-11 Kitchen hours adds the public config field, audited admin updates and the IST window check for new guest food orders. Regression tests are in place. Maven stopped at the read-only cache lock before compilation.
 - 2026-12-10 Beverage inventory counts essential quantities as sold while orders are CHECKED. Leaving CHECKED reverses tracked sales, and a reversal after a count names the first count since the order item's latest sale in IST. User creation, renaming and initial admin creation reserve the username `system`. All 159 focused tests passed. The offline full run had 409 tests, zero assertion failures and eight eZee client errors from blocked loopback sockets.
 - 2026-12-10 Beverage inventory Task 3 adds the Admin and SuperAdmin API for stock summaries, new entries and item history. The summary includes untracked drinks with inventory history. See ARCHITECTURE.md for route and response details.
 - 2026-12-10 Beverage inventory Task 2 syncs per-item sales from the latest saved order after creation, create replay, status saves and charge-post completion or recovery. New tracked sales require an order timestamp at or after the first stock count, and untracked markers cover only the outstanding quantity. Repeated syncs repair partial writes and order deletion preserves the log. Syncs are serialised within one JVM.

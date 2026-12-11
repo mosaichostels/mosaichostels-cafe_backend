@@ -1,13 +1,18 @@
 package com.hostel.ordering.security;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.hostel.ordering.config.ClockConfig;
 import com.hostel.ordering.config.RateLimitFilter;
 import com.hostel.ordering.config.SecurityConfig;
 import com.hostel.ordering.controller.AppVersionController;
@@ -24,6 +29,7 @@ import com.hostel.ordering.controller.UserController;
 import com.hostel.ordering.controller.WashroomController;
 import com.hostel.ordering.housekeeping.WashroomItem;
 import com.hostel.ordering.housekeeping.WashroomService;
+import com.hostel.ordering.model.KitchenHours;
 import com.hostel.ordering.model.Order;
 import com.hostel.ordering.model.User;
 import com.hostel.ordering.pms.Cached;
@@ -40,6 +46,7 @@ import com.hostel.ordering.pms.PmsStatusController;
 import com.hostel.ordering.pms.PmsUnconfirmedController;
 import com.hostel.ordering.pms.PmsWriteGuard;
 import com.hostel.ordering.pms.dto.CleaningTaskList;
+import com.hostel.ordering.repository.KitchenHoursRepository;
 import com.hostel.ordering.repository.UserRepository;
 import com.hostel.ordering.service.AuditService;
 import com.hostel.ordering.service.AuthService;
@@ -48,6 +55,7 @@ import com.hostel.ordering.service.CleaningListService;
 import com.hostel.ordering.service.CleaningNotifier;
 import com.hostel.ordering.service.ConfirmTokenService;
 import com.hostel.ordering.service.DormitoryService;
+import com.hostel.ordering.service.KitchenHoursService;
 import com.hostel.ordering.service.MenuItemService;
 import com.hostel.ordering.service.OrderService;
 import com.hostel.ordering.service.OrderStatusService;
@@ -75,7 +83,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
         UserController.class, AuthController.class, AuditController.class, ConfigController.class,
         MenuItemController.class, OtherEssentialController.class, HealthController.class, AppVersionController.class,
         WashroomController.class})
-@Import({SecurityConfig.class, RateLimitFilter.class, UserDetailsServiceImpl.class})
+@Import({SecurityConfig.class, RateLimitFilter.class, UserDetailsServiceImpl.class,
+        KitchenHoursService.class, ClockConfig.class})
 class RoleMatrixTest {
 
     private static final String TOKEN = "test-session";
@@ -104,6 +113,7 @@ class RoleMatrixTest {
     @MockitoBean EzeeGateway ezeeGateway;
     @MockitoBean PmsRateLimiter pmsRateLimiter;
     @MockitoBean CategoryService categoryService;
+    @MockitoBean KitchenHoursRepository kitchenHoursRepository;
     @MockitoBean DormitoryService dormitoryService;
     @MockitoBean OrderStatusService orderStatusService;
     @MockitoBean MenuItemService menuItemService;
@@ -111,7 +121,7 @@ class RoleMatrixTest {
 
     @BeforeEach
     void setUp() {
-        when(orderService.createOrder(any(), any(), any())).thenReturn(new Order());
+        when(orderService.createOrder(any(), any(), any(), anyBoolean())).thenReturn(new Order());
         when(orderService.getOrder("o1")).thenReturn(new Order());
         when(orderService.updateOrderStatus("o1", "DELIVERED", USERNAME, 0L)).thenReturn(new Order());
         when(orderService.postChargeForOrder("o1", "101", "1", null, USERNAME, false)).thenReturn(new Order());
@@ -154,6 +164,8 @@ class RoleMatrixTest {
                 {"name":"Test item","category":"Test category","price":10,"available":true}
                 """;
 
+        expect(201, createOrder());
+        verify(orderService).createOrder(any(), eq(USERNAME), eq(null), eq(false));
         expect(403, orderRoutes());
         expect(403, adminRoutes());
         expect(403, submitList(), delete("/cleaning-list/b1"), get("/users"), get("/audit"), get("/pms/status"));
@@ -181,6 +193,10 @@ class RoleMatrixTest {
         authenticate(role);
         expect(200, orderRoutes());
         expect(201, createOrder());
+        verify(orderService).createOrder(any(), eq(USERNAME), eq(null), eq(true));
+        expect(403, updateKitchenHours("""
+                {"enabled":false}
+                """));
         expect(403, cleaningRoutes());
         expect(403, adminRoutes());
         expect(403, submitList(), delete("/cleaning-list/b1"));
@@ -192,6 +208,7 @@ class RoleMatrixTest {
         authenticate(role);
         expect(200, orderRoutes());
         expect(201, createOrder());
+        verify(orderService).createOrder(any(), eq(USERNAME), eq(null), eq(true));
         expect(200, cleaningRoutes());
         expect(200, adminRoutes());
         expect(200, submitList());
@@ -202,10 +219,86 @@ class RoleMatrixTest {
     @Test
     void guestsCanStillPlaceOrdersAndReadPublicCatalog() throws Exception {
         mvc.perform(createOrder()).andExpect(status().isCreated());
+        verify(orderService).createOrder(any(), eq("GUEST"), eq(null), eq(false));
         mvc.perform(get("/menu-items")).andExpect(status().isOk());
         mvc.perform(get("/other-essentials")).andExpect(status().isOk());
-        mvc.perform(get("/config")).andExpect(status().isOk());
+        mvc.perform(get("/config")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.kitchenHours.enabled").value(false))
+                .andExpect(jsonPath("$.kitchenHours.open").value(nullValue()))
+                .andExpect(jsonPath("$.kitchenHours.close").value(nullValue()))
+                .andExpect(jsonPath("$.kitchenHours.openNow").value(true));
         mvc.perform(get("/health")).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "SUPERADMIN"})
+    void adminCanUpdateKitchenHoursAndGetsTheSameShapeAsPublicConfig(String role) throws Exception {
+        authenticate(role);
+        KitchenHours saved = new KitchenHours("kitchen-hours", true, "18:00", "02:00");
+        when(kitchenHoursRepository.save(saved)).thenReturn(saved);
+        mvc.perform(updateKitchenHours("""
+                {"enabled":true,"open":"18:00","close":"02:00"}
+                """).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.open").value("18:00"))
+                .andExpect(jsonPath("$.close").value("02:00"))
+                .andExpect(jsonPath("$.openNow").isBoolean());
+
+        verify(auditService).logAction(eq("KITCHEN_HOURS_UPDATED"), startsWith("Updated kitchen hours"));
+        when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(saved));
+        mvc.perform(get("/config")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.kitchenHours.enabled").value(true))
+                .andExpect(jsonPath("$.kitchenHours.open").value("18:00"))
+                .andExpect(jsonPath("$.kitchenHours.close").value("02:00"))
+                .andExpect(jsonPath("$.kitchenHours.openNow").isBoolean());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        """
+        {"enabled":true,"open":"9:00","close":"17:00"}
+        """,
+        """
+        {"enabled":true,"open":"09:00","close":"09:00"}
+        """,
+        """
+        {"enabled":true,"open":"09:00"}
+        """,
+        """
+        {"enabled":false,"close":"24:00"}
+        """,
+        """
+        {"open":"09:00","close":"17:00"}
+        """,
+        "{"
+    })
+    void invalidKitchenHoursReturn400(String body) throws Exception {
+        authenticate("ADMIN");
+
+        mvc.perform(updateKitchenHours(body).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void disablingKitchenHoursPreservesOmittedTimes() throws Exception {
+        authenticate("ADMIN");
+        KitchenHours enabled = new KitchenHours("kitchen-hours", true, "18:00", "02:00");
+        KitchenHours disabled = new KitchenHours("kitchen-hours", false, "18:00", "02:00");
+        when(kitchenHoursRepository.findById("kitchen-hours")).thenReturn(Optional.of(enabled));
+        when(kitchenHoursRepository.save(disabled)).thenReturn(disabled);
+
+        mvc.perform(updateKitchenHours("""
+                {"enabled":false}
+                """).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.open").value("18:00"))
+                .andExpect(jsonPath("$.close").value("02:00"))
+                .andExpect(jsonPath("$.openNow").value(true));
+        verify(kitchenHoursRepository).save(disabled);
     }
 
     @Test
@@ -324,6 +417,10 @@ class RoleMatrixTest {
         return post("/cleaning-list").contentType(APPLICATION_JSON).content("""
                 {"beds":[]}
                 """);
+    }
+
+    private static MockHttpServletRequestBuilder updateKitchenHours(String body) {
+        return put("/config/kitchen-hours").contentType(APPLICATION_JSON).content(body);
     }
 
     private static MockHttpServletRequestBuilder createOrder() {
