@@ -46,7 +46,15 @@ public class OrderController {
                 && !(authentication instanceof AnonymousAuthenticationToken)
                 && authentication.getAuthorities().stream()
                         .anyMatch(authority -> KITCHEN_HOURS_STAFF_ROLES.contains(authority.getAuthority()));
-        Order created = orderService.createOrder(request, createdBy, idempotencyKey, staff);
+        if (request.isAlreadyServed() && !staff) {
+            throw new IllegalArgumentException("Only staff can record an already served order");
+        }
+        boolean admin = authentication != null && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken)
+                && authentication.getAuthorities().stream()
+                        .anyMatch(authority -> Set.of("ROLE_ADMIN", "ROLE_SUPERADMIN")
+                                .contains(authority.getAuthority()));
+        Order created = orderService.createOrder(request, createdBy, idempotencyKey, staff, admin);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 

@@ -32,6 +32,9 @@ public class Order {
 
     private Double totalAmount;
     private String status;
+    private boolean alreadyServed;
+    public boolean isAlreadyServed() { return alreadyServed; }
+    public void setAlreadyServed(boolean alreadyServed) { this.alreadyServed = alreadyServed; }
     private String createdBy;
     private String updatedBy;
     private Long createdAt;

@@ -3,6 +3,7 @@ package com.hostel.ordering.controller;
 import com.hostel.ordering.service.AuditService;
 import com.hostel.ordering.service.OrderService;
 import com.hostel.ordering.dto.StatusUpdateRequest;
+import com.hostel.ordering.dto.CreateOrderRequest;
 import com.hostel.ordering.model.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +16,7 @@ import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -31,6 +33,16 @@ class OrderControllerTest {
 
     private OrderController createController() {
         return new OrderController(orderService, auditService, new com.hostel.ordering.service.ConfirmTokenService());
+    }
+
+    @Test
+    void guestCannotRecordAlreadyServedOrder() {
+        CreateOrderRequest request = new CreateOrderRequest();
+        request.setAlreadyServed(true);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> createController().createOrder(request, null, null));
+        org.mockito.Mockito.verifyNoInteractions(orderService);
     }
 
     @Test

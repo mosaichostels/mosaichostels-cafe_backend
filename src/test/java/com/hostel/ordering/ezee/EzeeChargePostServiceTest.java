@@ -101,6 +101,21 @@ class EzeeChargePostServiceTest {
     }
 
     @Test
+    void oneOffEssentialUsesEssentialChargeCode() {
+        service = new EzeeChargePostService(ezeeClient, "FOOD1", "ESSENTIAL1");
+        Order order = sampleOrder();
+        OrderItem line = order.getItems().get(0);
+        line.setMenuItemId("custom:74c5ae11-6c91-44ba-b7e9-bf31f2be81e8");
+        line.setType("CUSTOM_ESSENTIAL");
+        when(ezeeClient.postRoomQuery(any()))
+                .thenReturn(new RoomQueryResult(Map.of("status", "ok"), List.of(occupantRow("8", "1001"))));
+        when(ezeeClient.postExtraCharge(eq("1001"), eq("8"), eq("ESSENTIAL1"), eq("80.00"), eq("2"), any()))
+                .thenReturn(Map.of("status", "ok"));
+
+        assertEquals("QUEUED", post(order, "106").getChargePostStatus());
+    }
+
+    @Test
     void post_mixedCart_postsMenuAndEssentialAsSeparateCharges_marksQueued() {
         service = new EzeeChargePostService(ezeeClient, "FOOD1", "ESSENTIAL1");
 

@@ -3,6 +3,7 @@ package com.hostel.ordering.service;
 import com.hostel.ordering.dto.CreateOrderRequest;
 import com.hostel.ordering.model.Dormitory;
 import com.hostel.ordering.model.Order;
+import com.hostel.ordering.model.OrderItem;
 import com.hostel.ordering.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -93,5 +94,55 @@ class OrderCreateIdempotencyTest {
 
         verify(orderRepository, never()).findByIdempotencyKey(anyString());
         assertNull(result.getIdempotencyKey());
+    }
+
+    @Test
+    void alreadyServedStaffOrderIsDeliveredWithoutNewOrderPush() {
+        request.setAlreadyServed(true);
+
+        Order result = service.createOrder(request, "kitchen-user", "record-1", true);
+
+        assertEquals("DELIVERED", result.getStatus());
+        assertTrue(result.isAlreadyServed());
+        verifyNoInteractions(fcm);
+    }
+
+    @Test
+    void ordinaryStaffOrderStillAlertsKitchen() {
+        Order result = service.createOrder(request, "kitchen-user", "live-1", true);
+
+        assertEquals("ORDERED", result.getStatus());
+        verify(fcm).sendNewOrderNotification(result);
+    }
+
+    @Test
+    void adminCanCreateOneOffFoodLineWithoutCatalogEntry() {
+        OrderItem line = customLine("CUSTOM_FOOD", 125.50);
+        request.setItems(List.of(line));
+
+        Order result = service.createOrder(request, "admin", "one-off-1", true, true);
+
+        assertEquals("CUSTOM_FOOD", result.getItems().get(0).getType());
+        assertEquals(251.0, result.getTotalAmount());
+        verify(fcm).sendNewOrderNotification(result);
+    }
+
+    @Test
+    void kitchenCannotSetOneOffPrice() {
+        request.setItems(List.of(customLine("CUSTOM_FOOD", 125.50)));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createOrder(request, "kitchen", "one-off-2", true, false));
+        verify(orderRepository, never()).save(any());
+    }
+
+    private static OrderItem customLine(String type, double price) {
+        OrderItem line = new OrderItem();
+        line.setMenuItemId("custom:74c5ae11-6c91-44ba-b7e9-bf31f2be81e8");
+        line.setMenuItemName("Extra snack");
+        line.setQuantity(2);
+        line.setPrice(price);
+        line.setType(type);
+        return line;
     }
 }

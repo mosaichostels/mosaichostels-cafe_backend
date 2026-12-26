@@ -90,6 +90,11 @@ public class OrderService {
      * the save leaves nothing behind, so a retry simply creates it.
      */
     public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey, boolean staff) {
+        return createOrder(request, createdBy, idempotencyKey, staff, false);
+    }
+
+    public Order createOrder(CreateOrderRequest request, String createdBy, String idempotencyKey,
+            boolean staff, boolean canPriceCustomItems) {
         boolean keyed = idempotencyKey != null && !idempotencyKey.isBlank();
         if (keyed) {
             Order existing = orderRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
@@ -118,7 +123,7 @@ public class OrderService {
             order.setIdempotencyKey(idempotencyKey);
         }
 
-        repriceOrder(order);
+        repriceOrder(order, canPriceCustomItems);
         if (!staff && order.getItems().stream().anyMatch(item -> "MENU".equals(item.getType()))) {
             KitchenHoursService.Status hours = kitchenHoursService.getHours();
             if (!hours.openNow()) {
@@ -130,7 +135,8 @@ public class OrderService {
         String byUser = (createdBy != null && !createdBy.isEmpty()) ? createdBy : "Guest";
         order.setCreatedBy(byUser);
         order.setUpdatedBy(byUser);
-        order.setStatus("ORDERED");
+        order.setAlreadyServed(request.isAlreadyServed() && staff);
+        order.setStatus(order.isAlreadyServed() ? "DELIVERED" : "ORDERED");
 
         Order saved;
         try {
@@ -141,7 +147,9 @@ public class OrderService {
         }
         syncInventorySales(saved.getId());
         log.info("New order created for {} in {}", saved.getBookingName(), saved.getDormitory());
-        fcmNotificationService.sendNewOrderNotification(saved);
+        if (!saved.isAlreadyServed()) {
+            fcmNotificationService.sendNewOrderNotification(saved);
+        }
         try {
             auditService.logAction("ORDER_CREATED", "Created order for " + saved.getBookingName() + " in " + saved.getDormitory());
         } catch (RuntimeException e) {
@@ -167,6 +175,10 @@ public class OrderService {
 
     // Prices come from the database, never from the client — prevents total tampering.
     void repriceOrder(Order order) {
+        repriceOrder(order, false);
+    }
+
+    void repriceOrder(Order order, boolean canPriceCustomItems) {
         if (order.getItems().size() > MAX_ITEMS) {
             throw new IllegalArgumentException("Too many items in order (max " + MAX_ITEMS + ")");
         }
@@ -177,6 +189,31 @@ public class OrderService {
             }
             if (item.getQuantity() == null || item.getQuantity() < 1 || item.getQuantity() > MAX_QUANTITY) {
                 throw new IllegalArgumentException("Invalid quantity for item: " + item.getMenuItemName());
+            }
+            if (item.getMenuItemId().startsWith("custom:")) {
+                if (!canPriceCustomItems) {
+                    throw new IllegalArgumentException("Only Admin can add one-off items");
+                }
+                if (!item.getMenuItemId().matches("custom:[0-9a-fA-F-]{36}")) {
+                    throw new IllegalArgumentException("Invalid one-off item ID");
+                }
+                if (!"CUSTOM_FOOD".equals(item.getType()) && !"CUSTOM_ESSENTIAL".equals(item.getType())) {
+                    throw new IllegalArgumentException("Choose food or essential for the one-off item");
+                }
+                String name = item.getMenuItemName();
+                if (name == null || name.isBlank() || name.strip().length() > 100
+                        || name.chars().anyMatch(Character::isISOControl)) {
+                    throw new IllegalArgumentException("One-off item name must be 1–100 characters without line breaks");
+                }
+                Double customPrice = item.getPrice();
+                if (customPrice == null || !Double.isFinite(customPrice) || customPrice <= 0
+                        || customPrice > 100_000 || java.math.BigDecimal.valueOf(customPrice).scale() > 2) {
+                    throw new IllegalArgumentException("One-off item price must be ₹0.01–₹100,000 with at most two decimals");
+                }
+                item.setMenuItemName(name.strip());
+                item.setSubtotal(customPrice * item.getQuantity());
+                total += item.getSubtotal();
+                continue;
             }
             // The name is overwritten too: it is printed on the guest's eZee folio, so a
             // client-chosen name would let a cheap item be billed as something else.
@@ -260,7 +297,9 @@ public class OrderService {
                     auditService.logAction("ORDER_STATUS_UPDATED", "Status updated for " + order.getBookingName() + ": " + oldStatus + " -> " + status);
 
                     if ("CANCELLED".equalsIgnoreCase(status)) {
-                        fcmNotificationService.sendOrderCancelledNotification(updated);
+                        if (!updated.isAlreadyServed()) {
+                            fcmNotificationService.sendOrderCancelledNotification(updated);
+                        }
                         if ("QUEUED".equals(updated.getChargePostStatus())) {
                             Order voided = ezeeChargePostService.voidPost(updated);
                             updated = orderRepository.save(voided);

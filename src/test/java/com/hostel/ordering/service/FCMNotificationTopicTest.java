@@ -70,6 +70,8 @@ class FCMNotificationRecipientTest {
         clearInvocations(fcm);
         service.sendNewOrderNotification(orderOf("ESSENTIAL"));
         verify(fcm, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any());
+        service.sendNewOrderNotification(orderOf("CUSTOM_ESSENTIAL"));
+        verify(fcm, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any());
     }
 
     private static User user(String token) {

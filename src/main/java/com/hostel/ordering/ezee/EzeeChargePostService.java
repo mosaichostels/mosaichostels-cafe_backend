@@ -213,7 +213,9 @@ public class EzeeChargePostService {
             }
 
             Map<String, List<OrderItem>> itemsByType = order.getItems().stream()
-                    .collect(Collectors.groupingBy(item -> "ESSENTIAL".equals(item.getType()) ? "ESSENTIAL" : "MENU"));
+                    .collect(Collectors.groupingBy(item ->
+                            "ESSENTIAL".equals(item.getType()) || "CUSTOM_ESSENTIAL".equals(item.getType())
+                                    ? "ESSENTIAL" : "MENU"));
 
             // Ensure at least one item has a positive subtotal before attempting to post
             boolean hasPositiveSubtotal = itemsByType.values().stream()

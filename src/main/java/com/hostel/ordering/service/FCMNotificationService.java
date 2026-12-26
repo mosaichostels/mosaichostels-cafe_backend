@@ -115,7 +115,8 @@ public class FCMNotificationService {
     private Set<String> recipientTokens(Order order) {
         List<OrderItem> items = order.getItems();
         boolean essentialsOnly = items != null && !items.isEmpty()
-                && items.stream().allMatch(i -> "ESSENTIAL".equals(i.getType()));
+                && items.stream().allMatch(i -> "ESSENTIAL".equals(i.getType())
+                        || "CUSTOM_ESSENTIAL".equals(i.getType()));
         List<String> roles = essentialsOnly
                 ? List.of("ROLE_SUPERADMIN", "ROLE_ADMIN")
                 : List.of("ROLE_SUPERADMIN", "ROLE_ADMIN", "ROLE_KITCHEN", "ROLE_STAFF");

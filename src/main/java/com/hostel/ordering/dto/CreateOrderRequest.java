@@ -24,6 +24,7 @@ public class CreateOrderRequest {
     private List<OrderItem> items;
 
     private Double totalAmount;
+    private boolean alreadyServed;
 
     public CreateOrderRequest() {}
 
@@ -66,4 +67,7 @@ public class CreateOrderRequest {
     public void setTotalAmount(Double totalAmount) {
         this.totalAmount = totalAmount;
     }
+
+    public boolean isAlreadyServed() { return alreadyServed; }
+    public void setAlreadyServed(boolean alreadyServed) { this.alreadyServed = alreadyServed; }
 }

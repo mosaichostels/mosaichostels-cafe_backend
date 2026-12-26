@@ -144,6 +144,16 @@ class OrderServiceTest {
     }
 
     @Test
+    void cancellingAlreadyServedOrderDoesNotAlertKitchen() {
+        prepareStatusUpdate("DELIVERED", "CANCELLED");
+        order.setAlreadyServed(true);
+
+        chargeService().updateOrderStatus("order1", "CANCELLED", "admin", null);
+
+        verifyNoInteractions(fcmNotificationService);
+    }
+
+    @Test
     void inventoryFailure_doesNotFailOrder() {
         CreateOrderRequest request = prepareOrderCreation();
         doThrow(new IllegalStateException("inventory unavailable")).when(inventoryService).syncSales("order1");

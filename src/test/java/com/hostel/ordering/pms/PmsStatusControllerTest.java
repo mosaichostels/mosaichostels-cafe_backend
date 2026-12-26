@@ -67,8 +67,8 @@ class PmsStatusControllerTest {
     void setUp() {
         reset(GATEWAY, LIMITER);
         PROPS.setEnabled(true);
-        PROPS.setWrites(Map.of("room-status", true, "housekeeping", false));
-        PROPS.setCanary(Map.of("room-status", List.of("SECRET-CANARY-ID")));
+        PROPS.setWrites(Map.of("charge-post", true));
+        PROPS.setCanary(Map.of("charge-post", List.of("SECRET-CANARY-ID")));
         PROPS.setTtl(Map.of());
         when(LIMITER.usedInWindow()).thenReturn(2);
     }
@@ -90,7 +90,7 @@ class PmsStatusControllerTest {
         assertTrue(s.enabled());
         assertFalse(s.stale());
         assertEquals(2, s.limiterUsed());
-        assertEquals(Map.of("housekeeping", false, "room-status", true), s.writeFlags());
+        assertEquals(Map.of("charge-post", true), s.writeFlags());
         assertTrue(s.checkedAt() > 0);
         String json = new ObjectMapper().writeValueAsString(s);
         assertEquals(List.of("enabled", "eZee", "checkedAt", "stale", "limiterUsed", "writeFlags"),
