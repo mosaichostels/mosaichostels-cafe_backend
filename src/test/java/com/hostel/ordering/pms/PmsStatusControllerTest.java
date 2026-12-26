@@ -65,6 +65,8 @@ class PmsStatusControllerTest {
 
     @BeforeEach
     void setUp() {
+        // AuthService.login tests leave an authentication on the shared surefire thread
+        SecurityContextHolder.clearContext();
         reset(GATEWAY, LIMITER);
         PROPS.setEnabled(true);
         PROPS.setWrites(Map.of("charge-post", true));
