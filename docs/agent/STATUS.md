@@ -3,6 +3,7 @@ Verified: 2026-11-17 on `main`
 Covers: src/main/**, src/test/**, docs/agent/**, AGENTS.md
 
 # Status
+- 2026-12-26: `ROLE_GENERAL` added. It may place orders with staff rules (after kitchen hours, already served) but gets 403 on every order read or update route and is never a push recipient (`FCMNotificationService.recipientTokens` leaves it out).
 - 2026-12-26: Housekeeping role and all cleaning list, schedule, washroom, and eZee room-status endpoints and services removed. Existing MongoDB documents remain; no migration was run.
 - 2026-12-26 Admin and SuperAdmin checkout accepts one-off food or essential lines without catalog entries. The server validates role, ID, name, price and quantity, keeps them out of inventory, and posts via the existing food/essential eZee charge IDs. Android checkout offers add/remove controls and a custom-only entry point on Menu. Backend focused verification passed; Android Gradle remains blocked by sandbox socket permissions.
 - 2026-12-26 Staff checkout can mark a manually served order as already served. The backend stores it as DELIVERED and skips kitchen pushes on creation and cancellation; ordinary staff and guest orders still alert as before. Focused OrderCreateIdempotencyTest, OrderServiceTest and OrderControllerTest pass with Mockito's agent loaded at JVM startup.

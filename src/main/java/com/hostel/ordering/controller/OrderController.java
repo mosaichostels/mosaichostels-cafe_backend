@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class OrderController {
 
     private static final Set<String> KITCHEN_HOURS_STAFF_ROLES =
-            Set.of("ROLE_KITCHEN", "ROLE_ADMIN", "ROLE_SUPERADMIN", "ROLE_STAFF");
+            Set.of("ROLE_KITCHEN", "ROLE_GENERAL", "ROLE_ADMIN", "ROLE_SUPERADMIN", "ROLE_STAFF");
 
     private final OrderService orderService;
     private final AuditService auditService;

@@ -35,13 +35,14 @@ class FCMNotificationRecipientTest {
     }
 
     @Test
-    void menuOrdersGoToCurrentAdminKitchenAndLegacyStaffTokensOnce() throws Exception {
+    void menuOrdersGoToAdminKitchenAndLegacyStaffOnceNeverGeneral() throws Exception {
         FirebaseMessaging fcm = mock(FirebaseMessaging.class);
         UserRepository users = mock(UserRepository.class);
         when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(List.of(user("shared")));
         when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(user("admin"), user("shared")));
         when(users.findByRolesContaining("ROLE_KITCHEN")).thenReturn(List.of(user("kitchen")));
         when(users.findByRolesContaining("ROLE_STAFF")).thenReturn(List.of(user("legacy")));
+        when(users.findByRolesContaining("ROLE_GENERAL")).thenReturn(List.of(user("general")));
         FCMNotificationService service = new FCMNotificationService(fcm, users);
 
         service.sendNewOrderNotification(orderOf("MENU"));

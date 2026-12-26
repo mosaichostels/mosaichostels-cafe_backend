@@ -118,6 +118,15 @@ class RoleMatrixTest {
         expect(403, adminRoutes());
     }
 
+    @Test
+    void generalCanPlaceStaffOrdersButNotWorkThem() throws Exception {
+        authenticate("ROLE_GENERAL");
+        expect(201, createOrder());
+        verify(orderService).createOrder(any(), eq(USERNAME), eq(null), eq(true), eq(false));
+        expect(403, orderRoutes());
+        expect(403, adminRoutes());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"ROLE_ADMIN", "ROLE_SUPERADMIN"})
     void adminAndSuperAdminCanManageOrders(String role) throws Exception {
