@@ -144,13 +144,13 @@ class OrderServiceTest {
     }
 
     @Test
-    void cancellingAlreadyServedOrderDoesNotAlertKitchen() {
+    void cancellingAlreadyServedOrderStillNotifiesAdmin() {
         prepareStatusUpdate("DELIVERED", "CANCELLED");
         order.setAlreadyServed(true);
 
         chargeService().updateOrderStatus("order1", "CANCELLED", "admin", null);
 
-        verifyNoInteractions(fcmNotificationService);
+        verify(fcmNotificationService).sendOrderCancelledNotification(order);
     }
 
     @Test

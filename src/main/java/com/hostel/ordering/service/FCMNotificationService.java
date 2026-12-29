@@ -73,7 +73,10 @@ public class FCMNotificationService {
             String title = "Order Cancelled";
             String body = "Order " + shortId(orderId) + " for " + bookingName + " was cancelled";
 
-            for (String token : recipientTokens(order)) {
+            // Already-served orders were never live for Kitchen to act on; cancelling one is
+            // an admin-side correction, same audience as ORDER_POSTED.
+            Set<String> tokens = order.isAlreadyServed() ? adminTokens() : recipientTokens(order);
+            for (String token : tokens) {
                 Message message = buildPush(token, "ORDER_CANCELLED", orderId, bookingName, title, body);
                 logger.info("FCM cancellation sent: {}", firebaseMessaging.send(message));
             }
@@ -110,12 +113,17 @@ public class FCMNotificationService {
         return tokens;
     }
 
+    private static final String BEVERAGES_CATEGORY = "Beverages";
+
+    // Beverages are pre-packaged (no prep), so an order of only Beverages skips Kitchen.
+    // Any other drink (hot drinks Kitchen makes, or any food) still alerts Kitchen as usual.
     private Set<String> recipientTokens(Order order) {
         List<OrderItem> items = order.getItems();
-        boolean drinksOnly = items != null && !items.isEmpty()
-                && items.stream().allMatch(i -> OrderItem.isDrinks(i.getType())
-                        || OrderItem.isCustomDrinks(i.getType()));
-        List<String> roles = drinksOnly
+        boolean beveragesOnly = items != null && !items.isEmpty()
+                && items.stream().allMatch(i ->
+                        (OrderItem.isDrinks(i.getType()) || OrderItem.isCustomDrinks(i.getType()))
+                                && BEVERAGES_CATEGORY.equals(i.getCategory()));
+        List<String> roles = beveragesOnly
                 ? List.of("ROLE_SUPERADMIN", "ROLE_ADMIN")
                 : List.of("ROLE_SUPERADMIN", "ROLE_ADMIN", "ROLE_KITCHEN", "ROLE_STAFF");
         Set<String> tokens = new LinkedHashSet<>();

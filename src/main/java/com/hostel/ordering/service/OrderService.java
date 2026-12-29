@@ -230,6 +230,7 @@ public class OrderService {
                                 }
                                 item.setType("DRINKS");
                                 item.setMenuItemName(e.getName());
+                                item.setCategory(e.getCategory());
                                 return e.getPrice();
                             })
                             .orElse(null));
@@ -306,9 +307,7 @@ public class OrderService {
                     auditService.logAction("ORDER_STATUS_UPDATED", "Status updated for " + order.getBookingName() + ": " + oldStatus + " -> " + status);
 
                     if ("CANCELLED".equalsIgnoreCase(status)) {
-                        if (!updated.isAlreadyServed()) {
-                            fcmNotificationService.sendOrderCancelledNotification(updated);
-                        }
+                        fcmNotificationService.sendOrderCancelledNotification(updated);
                         if ("QUEUED".equals(updated.getChargePostStatus())) {
                             Order voided = ezeeChargePostService.voidPost(updated);
                             updated = orderRepository.save(voided);

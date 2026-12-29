@@ -25,6 +25,10 @@ public class OrderItem {
     @NotBlank(message = "Type cannot be blank")
     private String type;
 
+    // Frozen at order time like name/price, from OtherEssential.category. Only set for
+    // drinks items; used to route Beverages (pre-packaged, no prep) away from Kitchen.
+    private String category;
+
     public OrderItem() {}
 
     public String getMenuItemId() { return menuItemId; }
@@ -44,6 +48,9 @@ public class OrderItem {
 
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }
+
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
 
     /** DRINKS replaced ESSENTIAL on 2026-12-29; orders placed before then still have the old value. */
     public static boolean isDrinks(String type) {
