@@ -41,7 +41,7 @@ class FCMNotificationRecipientTest {
         when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(user("admin"), user("shared")));
         when(users.findByRolesContaining("ROLE_KITCHEN")).thenReturn(List.of(user("kitchen")));
         when(users.findByRolesContaining("ROLE_STAFF")).thenReturn(List.of(user("legacy")));
-        when(users.findByRolesContaining("ROLE_GENERAL")).thenReturn(List.of(user("general")));
+        when(users.findByRolesContaining("ROLE_GENERAL")).thenReturn(List.of());
         FCMNotificationService service = new FCMNotificationService(fcm, users);
 
         service.sendOrderCancelledNotification(orderOf("MENU"));
@@ -49,6 +49,39 @@ class FCMNotificationRecipientTest {
         ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
         verify(fcm, org.mockito.Mockito.times(4)).send(sent.capture());
         assertEquals(Set.of("shared", "admin", "kitchen", "legacy"), tokensOf(sent.getAllValues()));
+    }
+
+    @Test
+    void newOrderGoesToSameRecipientsAsCancellation() throws Exception {
+        FirebaseMessaging fcm = mock(FirebaseMessaging.class);
+        UserRepository users = mock(UserRepository.class);
+        when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(List.of(user("sa")));
+        when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(user("admin")));
+        when(users.findByRolesContaining("ROLE_KITCHEN")).thenReturn(List.of(user("kitchen")));
+        when(users.findByRolesContaining("ROLE_STAFF")).thenReturn(List.of());
+        FCMNotificationService service = new FCMNotificationService(fcm, users);
+
+        service.sendNewOrderNotification(orderOf("MENU"));
+
+        ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+        verify(fcm, org.mockito.Mockito.times(3)).send(sent.capture());
+        assertEquals(Set.of("sa", "admin", "kitchen"), tokensOf(sent.getAllValues()));
+    }
+
+    @Test
+    void orderPostedGoesOnlyToAdmin() throws Exception {
+        FirebaseMessaging fcm = mock(FirebaseMessaging.class);
+        UserRepository users = mock(UserRepository.class);
+        when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(List.of(user("sa")));
+        when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(user("admin")));
+        when(users.findByRolesContaining("ROLE_KITCHEN")).thenReturn(List.of(user("kitchen")));
+        FCMNotificationService service = new FCMNotificationService(fcm, users);
+
+        service.sendOrderPostedNotification(orderOf("MENU"));
+
+        ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+        verify(fcm, org.mockito.Mockito.times(2)).send(sent.capture());
+        assertEquals(Set.of("sa", "admin"), tokensOf(sent.getAllValues()));
     }
 
     @Test

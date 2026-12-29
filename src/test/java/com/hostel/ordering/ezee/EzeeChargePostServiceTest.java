@@ -173,7 +173,7 @@ class EzeeChargePostServiceTest {
         Order result = post(order, "106");
 
         assertEquals("FAILED", result.getChargePostStatus());
-        assertTrue(result.getChargePostError().contains("Essential charge id not configured"));
+        assertTrue(result.getChargePostError().contains("Drinks charge id not configured"));
     }
 
     @Test

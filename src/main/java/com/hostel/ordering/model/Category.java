@@ -15,7 +15,7 @@ public class Category {
     private String type;
 
     public static final String TYPE_MENU = "MENU";
-    public static final String TYPE_ESSENTIAL = "ESSENTIAL";
+    public static final String TYPE_DRINKS = "DRINKS";
 
     public Category() {}
 

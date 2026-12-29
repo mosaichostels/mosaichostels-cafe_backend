@@ -97,22 +97,43 @@ class OrderCreateIdempotencyTest {
     }
 
     @Test
-    void alreadyServedStaffOrderIsDeliveredWithoutNewOrderPush() {
+    void alreadyServedOrderRequiresAdminAndNotifiesAdminOnly() {
         request.setAlreadyServed(true);
 
-        Order result = service.createOrder(request, "kitchen-user", "record-1", true);
+        Order result = service.createOrder(request, "admin-user", "record-1", true, true);
 
         assertEquals("DELIVERED", result.getStatus());
         assertTrue(result.isAlreadyServed());
-        verifyNoInteractions(fcm);
+        verify(fcm).sendOrderPostedNotification(result);
+        verify(fcm, never()).sendNewOrderNotification(any());
     }
 
     @Test
-    void ordinaryStaffOrderDoesNotSendNewOrderPush() {
+    void alreadyServedRequestFromNonAdminIsDeliveredLive() {
+        request.setAlreadyServed(true);
+
+        Order result = service.createOrder(request, "kitchen-user", "record-2", true, false);
+
+        assertEquals("ORDERED", result.getStatus());
+        assertFalse(result.isAlreadyServed());
+        verify(fcm).sendNewOrderNotification(result);
+    }
+
+    @Test
+    void guestOrderNotifiesKitchen() {
+        Order result = service.createOrder(request, "Guest", "guest-1");
+
+        assertEquals("ORDERED", result.getStatus());
+        verify(fcm).sendNewOrderNotification(result);
+        verify(fcm, never()).sendOrderPostedNotification(any());
+    }
+
+    @Test
+    void ordinaryStaffOrderAlsoNotifiesKitchenAndAdmin() {
         Order result = service.createOrder(request, "kitchen-user", "live-1", true);
 
         assertEquals("ORDERED", result.getStatus());
-        verifyNoInteractions(fcm);
+        verify(fcm).sendNewOrderNotification(result);
     }
 
     @Test
@@ -124,7 +145,7 @@ class OrderCreateIdempotencyTest {
 
         assertEquals("CUSTOM_FOOD", result.getItems().get(0).getType());
         assertEquals(251.0, result.getTotalAmount());
-        verifyNoInteractions(fcm);
+        verify(fcm).sendNewOrderNotification(result);
     }
 
     @Test

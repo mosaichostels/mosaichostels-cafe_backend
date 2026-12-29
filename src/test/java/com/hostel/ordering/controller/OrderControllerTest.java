@@ -46,6 +46,20 @@ class OrderControllerTest {
     }
 
     @Test
+    void kitchenStaffCannotRecordAlreadyServedOrder() {
+        when(authentication.isAuthenticated()).thenReturn(true);
+        org.mockito.Mockito.doReturn(java.util.List.of(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_KITCHEN")))
+                .when(authentication).getAuthorities();
+        CreateOrderRequest request = new CreateOrderRequest();
+        request.setAlreadyServed(true);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> createController().createOrder(request, null, authentication));
+        org.mockito.Mockito.verifyNoInteractions(orderService);
+    }
+
+    @Test
     void getAuthenticatedUser_nullAuthentication_returnsGuest() {
         OrderController controller = createController();
 

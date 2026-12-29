@@ -26,6 +26,9 @@ public class OtherEssential {
     private Boolean available;
     private Long createdAt;
     private boolean deleted = false;
+    // Orderable only by Admin/SuperAdmin (e.g. Towel) - hidden from the guest ordering screen.
+    // Boxed like available, so a partial update that omits it does not silently reset it to false.
+    private Boolean adminOnly = false;
 
     public OtherEssential() {}
 
@@ -52,4 +55,8 @@ public class OtherEssential {
 
     public boolean isDeleted() { return deleted; }
     public void setDeleted(boolean deleted) { this.deleted = deleted; }
+
+    public boolean isAdminOnly() { return adminOnly != null && adminOnly; }
+    public Boolean getAdminOnly() { return adminOnly; }
+    public void setAdminOnly(Boolean adminOnly) { this.adminOnly = adminOnly; }
 }

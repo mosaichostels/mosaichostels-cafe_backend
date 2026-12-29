@@ -161,7 +161,7 @@ class OrderServiceTest {
         assertSame(order, chargeService().createOrder(request, "Guest", "key1"));
 
         verify(auditService).logAction(eq("INVENTORY_WRITE_FAILED"), contains("order1"));
-        verifyNoInteractions(fcmNotificationService);
+        verify(fcmNotificationService).sendNewOrderNotification(order);
     }
 
     @Test
@@ -863,7 +863,7 @@ class OrderServiceTest {
 
         Order saved = chargeService().createOrder(request, "GUEST", null, false);
 
-        assertEquals("ESSENTIAL", saved.getItems().get(0).getType());
+        assertEquals("DRINKS", saved.getItems().get(0).getType());
         verify(orderRepository).save(saved);
         verifyNoInteractions(kitchenHoursRepository);
     }

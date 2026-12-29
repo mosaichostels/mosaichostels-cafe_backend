@@ -46,9 +46,9 @@ public class ConfigController {
         config.put("orderStatuses", orderStatusService.getAllStatuses());
 
         List<Category> menuCategories = categoryService.getMenuCategories();
-        List<Category> essentialCategories = categoryService.getEssentialCategories();
+        List<Category> drinksCategories = categoryService.getDrinksCategories();
         config.put("categories", menuCategories);
-        config.put("essentialCategories", essentialCategories);
+        config.put("drinksCategories", drinksCategories);
         config.put("kitchenHours", kitchenHoursService.getHours());
 
         return ResponseEntity.ok(config);

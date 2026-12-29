@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class OrderController {
 
     private static final Set<String> KITCHEN_HOURS_STAFF_ROLES =
-            Set.of("ROLE_KITCHEN", "ROLE_GENERAL", "ROLE_ADMIN", "ROLE_SUPERADMIN", "ROLE_STAFF");
+            Set.of("ROLE_KITCHEN", "ROLE_ADMIN", "ROLE_SUPERADMIN", "ROLE_STAFF");
 
     private final OrderService orderService;
     private final AuditService auditService;
@@ -46,14 +46,14 @@ public class OrderController {
                 && !(authentication instanceof AnonymousAuthenticationToken)
                 && authentication.getAuthorities().stream()
                         .anyMatch(authority -> KITCHEN_HOURS_STAFF_ROLES.contains(authority.getAuthority()));
-        if (request.isAlreadyServed() && !staff) {
-            throw new IllegalArgumentException("Only staff can record an already served order");
-        }
         boolean admin = authentication != null && authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken)
                 && authentication.getAuthorities().stream()
                         .anyMatch(authority -> Set.of("ROLE_ADMIN", "ROLE_SUPERADMIN")
                                 .contains(authority.getAuthority()));
+        if (request.isAlreadyServed() && !admin) {
+            throw new IllegalArgumentException("Only an admin can record an already served order");
+        }
         Order created = orderService.createOrder(request, createdBy, idempotencyKey, staff, admin);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }

@@ -27,53 +27,95 @@ public class FCMNotificationService {
     }
 
     @Async
+    public void sendNewOrderNotification(Order order) {
+        try {
+            String orderId = order.getId() != null ? order.getId() : "UNKNOWN";
+            String bookingName = order.getBookingName() != null ? order.getBookingName() : "Guest";
+            Double totalAmount = order.getTotalAmount() != null ? order.getTotalAmount() : 0.0;
+
+            String title = "New Order Received";
+            String dorm = order.getDormitory() != null && !order.getDormitory().isBlank() ? order.getDormitory() : "-";
+            String body = bookingName + " · " + dorm + " · ₹" + String.format(java.util.Locale.US, "%.2f", totalAmount);
+
+            for (String token : recipientTokens(order)) {
+                Message message = buildPush(token, "NEW_ORDER", orderId, bookingName, title, body);
+                logger.info("FCM new-order sent: {}", firebaseMessaging.send(message));
+            }
+        } catch (Exception e) {
+            logger.error("Failed to send new-order FCM", e);
+        }
+    }
+
+    @Async
+    public void sendOrderPostedNotification(Order order) {
+        try {
+            String orderId = order.getId() != null ? order.getId() : "UNKNOWN";
+            String bookingName = order.getBookingName() != null ? order.getBookingName() : "Guest";
+
+            String title = "Order Posted";
+            String body = "Order " + shortId(orderId) + " for " + bookingName + " recorded as delivered";
+
+            for (String token : adminTokens()) {
+                Message message = buildPush(token, "ORDER_POSTED", orderId, bookingName, title, body);
+                logger.info("FCM order-posted sent: {}", firebaseMessaging.send(message));
+            }
+        } catch (Exception e) {
+            logger.error("Failed to send order-posted FCM", e);
+        }
+    }
+
+    @Async
     public void sendOrderCancelledNotification(Order order) {
         try {
             String orderId = order.getId() != null ? order.getId() : "UNKNOWN";
             String bookingName = order.getBookingName() != null ? order.getBookingName() : "Guest";
 
-            String title = "❌ Order Cancelled";
+            String title = "Order Cancelled";
             String body = "Order " + shortId(orderId) + " for " + bookingName + " was cancelled";
 
-            AndroidConfig androidConfig = AndroidConfig.builder()
-                    .setPriority(AndroidConfig.Priority.HIGH)
-                    .setTtl(3600 * 1000L)
-                    .build();
-
-            WebpushConfig webpushConfig = WebpushConfig.builder()
-                    .setNotification(WebpushNotification.builder()
-                            .setTitle(title)
-                            .setBody(body)
-                            .setIcon("/images/logo.png")
-                            .build())
-                    .build();
-
             for (String token : recipientTokens(order)) {
-                Message message = Message.builder()
-                        .setToken(token)
-                        .setAndroidConfig(androidConfig)
-                        .setWebpushConfig(webpushConfig)
-                        .putData("type", "ORDER_CANCELLED")
-                        .putData("orderId", orderId)
-                        .putData("customerName", bookingName)
-                        .putData("title", title)
-                        .putData("body", body)
-                        .build();
-                logger.info("✅ FCM cancellation notification sent: {}", firebaseMessaging.send(message));
+                Message message = buildPush(token, "ORDER_CANCELLED", orderId, bookingName, title, body);
+                logger.info("FCM cancellation sent: {}", firebaseMessaging.send(message));
             }
-
         } catch (Exception e) {
-            logger.error("❌ Failed to send FCM cancellation notification", e);
+            logger.error("Failed to send cancellation FCM", e);
         }
     }
 
+    private Message buildPush(String token, String type, String orderId, String customerName,
+                              String title, String body) {
+        return Message.builder()
+                .setToken(token)
+                .setAndroidConfig(AndroidConfig.builder()
+                        .setPriority(AndroidConfig.Priority.HIGH)
+                        .setTtl(3600 * 1000L)
+                        .build())
+                .putData("type", type)
+                .putData("orderId", orderId)
+                .putData("customerName", customerName)
+                .putData("title", title)
+                .putData("body", body)
+                .build();
+    }
+
+    private Set<String> adminTokens() {
+        Set<String> tokens = new LinkedHashSet<>();
+        for (String role : List.of("ROLE_SUPERADMIN", "ROLE_ADMIN")) {
+            for (User user : userRepository.findByRolesContaining(role)) {
+                if (user.getFcmToken() != null && !user.getFcmToken().isBlank()) {
+                    tokens.add(user.getFcmToken());
+                }
+            }
+        }
+        return tokens;
+    }
 
     private Set<String> recipientTokens(Order order) {
         List<OrderItem> items = order.getItems();
-        boolean essentialsOnly = items != null && !items.isEmpty()
-                && items.stream().allMatch(i -> "ESSENTIAL".equals(i.getType())
-                        || "CUSTOM_ESSENTIAL".equals(i.getType()));
-        List<String> roles = essentialsOnly
+        boolean drinksOnly = items != null && !items.isEmpty()
+                && items.stream().allMatch(i -> OrderItem.isDrinks(i.getType())
+                        || OrderItem.isCustomDrinks(i.getType()));
+        List<String> roles = drinksOnly
                 ? List.of("ROLE_SUPERADMIN", "ROLE_ADMIN")
                 : List.of("ROLE_SUPERADMIN", "ROLE_ADMIN", "ROLE_KITCHEN", "ROLE_STAFF");
         Set<String> tokens = new LinkedHashSet<>();

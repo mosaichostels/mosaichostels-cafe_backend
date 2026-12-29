@@ -67,7 +67,7 @@ class CategoryDeleteGuardTest {
     @Test
     void checksTheEssentialsCollectionForAnEssentialCategory() {
         when(categoryRepository.findById("c1"))
-                .thenReturn(Optional.of(category("Beverages", Category.TYPE_ESSENTIAL)));
+                .thenReturn(Optional.of(category("Beverages", Category.TYPE_DRINKS)));
         when(mongoTemplate.count(any(Query.class), eq("other_essentials"))).thenReturn(2L);
 
         assertThrows(IllegalArgumentException.class, () -> categoryService.deleteCategory("c1"));

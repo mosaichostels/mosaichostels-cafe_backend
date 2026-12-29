@@ -36,10 +36,10 @@ public class CategoryService {
                 .collect(java.util.stream.Collectors.toList());
     }
 
-    public List<Category> getEssentialCategories() {
+    public List<Category> getDrinksCategories() {
         List<Category> all = categoryRepository.findAllByOrderByShowOrderAsc();
         return all.stream()
-                .filter(c -> Category.TYPE_ESSENTIAL.equals(c.getType()))
+                .filter(c -> Category.TYPE_DRINKS.equals(c.getType()))
                 .collect(java.util.stream.Collectors.toList());
     }
 
@@ -77,7 +77,7 @@ public class CategoryService {
                         mongoTemplate.updateMulti(
                                 Query.query(Criteria.where("category").is(oldName)),
                                 new Update().set("category", category.getName()),
-                                Category.TYPE_ESSENTIAL.equals(existing.getType())
+                                Category.TYPE_DRINKS.equals(existing.getType())
                                         ? "other_essentials"
                                         : "menu_items");
                     }
@@ -133,7 +133,7 @@ public class CategoryService {
                             org.springframework.data.mongodb.core.query.Criteria
                                     .where("category").is(category.getName())
                                     .and("deleted").ne(true)),
-                    Category.TYPE_ESSENTIAL.equals(category.getType())
+                    Category.TYPE_DRINKS.equals(category.getType())
                             ? "other_essentials"
                             : "menu_items");
             if (inUse > 0) {

@@ -44,4 +44,13 @@ public class OrderItem {
 
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }
+
+    /** DRINKS replaced ESSENTIAL on 2026-12-29; orders placed before then still have the old value. */
+    public static boolean isDrinks(String type) {
+        return "DRINKS".equals(type) || "ESSENTIAL".equals(type);
+    }
+
+    public static boolean isCustomDrinks(String type) {
+        return "CUSTOM_DRINKS".equals(type) || "CUSTOM_ESSENTIAL".equals(type);
+    }
 }

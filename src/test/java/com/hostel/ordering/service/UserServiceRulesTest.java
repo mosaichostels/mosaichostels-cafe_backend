@@ -109,12 +109,9 @@ class UserServiceRulesTest {
     }
 
     @Test
-    void createUser_acceptsGeneralRole() {
-        when(userRepository.findByUsername("front")).thenReturn(Optional.empty());
-        when(encoder.encode("longenough")).thenReturn("enc");
-        when(userRepository.save(any())).thenAnswer(i -> i.getArgument(0));
-
-        assertEquals(Set.of("ROLE_GENERAL"), userService.createUser("front", "longenough", Set.of("GENERAL")).getRoles());
+    void createUser_rejectsGeneralRole() {
+        assertThrows(IllegalArgumentException.class,
+                () -> userService.createUser("front", "longenough", Set.of("GENERAL")));
     }
 
     @Test

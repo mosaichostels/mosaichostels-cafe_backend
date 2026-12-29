@@ -135,7 +135,7 @@ public class OrderService {
         String byUser = (createdBy != null && !createdBy.isEmpty()) ? createdBy : "Guest";
         order.setCreatedBy(byUser);
         order.setUpdatedBy(byUser);
-        order.setAlreadyServed(request.isAlreadyServed() && staff);
+        order.setAlreadyServed(request.isAlreadyServed() && canPriceCustomItems);
         order.setStatus(order.isAlreadyServed() ? "DELIVERED" : "ORDERED");
 
         Order saved;
@@ -146,6 +146,11 @@ public class OrderService {
             return orderRepository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> e);
         }
         syncInventorySales(saved.getId());
+        if (saved.isAlreadyServed()) {
+            fcmNotificationService.sendOrderPostedNotification(saved);
+        } else {
+            fcmNotificationService.sendNewOrderNotification(saved);
+        }
         log.info("New order created for {} in {}", saved.getBookingName(), saved.getDormitory());
         try {
             auditService.logAction("ORDER_CREATED", "Created order for " + saved.getBookingName() + " in " + saved.getDormitory());
@@ -194,8 +199,8 @@ public class OrderService {
                 if (!item.getMenuItemId().matches("custom:[0-9a-fA-F-]{36}")) {
                     throw new IllegalArgumentException("Invalid one-off item ID");
                 }
-                if (!"CUSTOM_FOOD".equals(item.getType()) && !"CUSTOM_ESSENTIAL".equals(item.getType())) {
-                    throw new IllegalArgumentException("Choose food or essential for the one-off item");
+                if (!"CUSTOM_FOOD".equals(item.getType()) && !OrderItem.isCustomDrinks(item.getType())) {
+                    throw new IllegalArgumentException("Choose food or drinks for the one-off item");
                 }
                 String name = item.getMenuItemName();
                 if (name == null || name.isBlank() || name.strip().length() > 100
@@ -219,7 +224,14 @@ public class OrderService {
                     .map(m -> { item.setType("MENU"); item.setMenuItemName(m.getName()); return m.getPrice(); })
                     .orElseGet(() -> otherEssentialRepository.findById(item.getMenuItemId())
                             .filter(e -> !e.isDeleted())
-                            .map(e -> { item.setType("ESSENTIAL"); item.setMenuItemName(e.getName()); return e.getPrice(); })
+                            .map(e -> {
+                                if (e.isAdminOnly() && !canPriceCustomItems) {
+                                    throw new IllegalArgumentException("Only Admin can order " + e.getName());
+                                }
+                                item.setType("DRINKS");
+                                item.setMenuItemName(e.getName());
+                                return e.getPrice();
+                            })
                             .orElse(null));
             if (price == null) {
                 throw new IllegalArgumentException("Unknown item: " + item.getMenuItemId());

@@ -112,7 +112,7 @@ public class InventoryService {
                 String itemId = line.getMenuItemId();
                 desiredByItem.putIfAbsent(itemId, 0L);
                 Integer quantity = line.getQuantity();
-                if (checked && "ESSENTIAL".equals(line.getType()) && quantity != null && quantity > 0) {
+                if (checked && OrderItem.isDrinks(line.getType()) && quantity != null && quantity > 0) {
                     desiredByItem.merge(itemId, quantity.longValue(), Long::sum);
                     orderItemNames.putIfAbsent(itemId, line.getMenuItemName());
                 }

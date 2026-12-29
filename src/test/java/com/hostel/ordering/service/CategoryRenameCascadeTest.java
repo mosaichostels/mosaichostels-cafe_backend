@@ -75,7 +75,7 @@ class CategoryRenameCascadeTest {
 
     @Test
     void renamingAnEssentialCategoryRewritesTheEssentialsCollection() {
-        givenStored(stored("Toiletries", Category.TYPE_ESSENTIAL));
+        givenStored(stored("Toiletries", Category.TYPE_DRINKS));
 
         categoryService.updateCategory("c1", edit("Bathroom", 1));
 

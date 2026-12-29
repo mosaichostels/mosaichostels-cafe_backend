@@ -41,9 +41,10 @@ public class OtherEssentialService {
     }
 
     public List<OtherEssential> getAvailableOtherEssentials(String category, String sort) {
-        List<OtherEssential> items = (category != null && !category.isBlank())
+        List<OtherEssential> items = ((category != null && !category.isBlank())
                 ? otherEssentialRepository.findByAvailableTrueAndCategoryOrderByNameAsc(category)
-                : otherEssentialRepository.findByAvailableTrueOrderByNameAsc();
+                : otherEssentialRepository.findByAvailableTrueOrderByNameAsc())
+                .stream().filter(item -> !item.isAdminOnly()).collect(java.util.stream.Collectors.toList());
 
         String finalSort = (sort == null || sort.isBlank()) ? "price_asc" : sort;
 
@@ -82,6 +83,7 @@ public class OtherEssentialService {
                     if (otherEssential.getPrice() != null) existing.setPrice(otherEssential.getPrice());
                     if (otherEssential.getCategory() != null) existing.setCategory(otherEssential.getCategory());
                     if (otherEssential.getAvailable() != null) existing.setAvailable(otherEssential.getAvailable());
+                    if (otherEssential.getAdminOnly() != null) existing.setAdminOnly(otherEssential.getAdminOnly());
                     validate(existing);
                     // Updating a removed item is how the panel's Undo restores it.
                     existing.setDeleted(false);

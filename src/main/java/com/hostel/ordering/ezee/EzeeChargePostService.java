@@ -214,8 +214,8 @@ public class EzeeChargePostService {
 
             Map<String, List<OrderItem>> itemsByType = order.getItems().stream()
                     .collect(Collectors.groupingBy(item ->
-                            "ESSENTIAL".equals(item.getType()) || "CUSTOM_ESSENTIAL".equals(item.getType())
-                                    ? "ESSENTIAL" : "MENU"));
+                            OrderItem.isDrinks(item.getType()) || OrderItem.isCustomDrinks(item.getType())
+                                    ? "DRINKS" : "MENU"));
 
             // Ensure at least one item has a positive subtotal before attempting to post
             boolean hasPositiveSubtotal = itemsByType.values().stream()
@@ -229,9 +229,9 @@ public class EzeeChargePostService {
             boolean unconfirmed = false;
             outer:
             for (Map.Entry<String, List<OrderItem>> typeGroup : itemsByType.entrySet()) {
-                String chargeId = "ESSENTIAL".equals(typeGroup.getKey()) ? essentialChargeId : foodChargeId;
+                String chargeId = "DRINKS".equals(typeGroup.getKey()) ? essentialChargeId : foodChargeId;
                 if (chargeId == null || chargeId.isBlank()) {
-                    errors.add((("ESSENTIAL".equals(typeGroup.getKey())) ? "Essential" : "Food") + " charge id not configured");
+                    errors.add((("DRINKS".equals(typeGroup.getKey())) ? "Drinks" : "Food") + " charge id not configured");
                     continue;
                 }
 
