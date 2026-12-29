@@ -27,50 +27,6 @@ public class FCMNotificationService {
     }
 
     @Async
-    public void sendNewOrderNotification(Order order) {
-        try {
-            String orderId = order.getId() != null ? order.getId() : "UNKNOWN";
-            String bookingName = order.getBookingName() != null ? order.getBookingName() : "Guest";
-            Double totalAmount = order.getTotalAmount() != null ? order.getTotalAmount() : 0.0;
-
-            String title = "🍽 New Order Received";
-            String dorm = order.getDormitory() != null && !order.getDormitory().isBlank() ? order.getDormitory() : "-";
-            String body = bookingName + " · " + dorm + " · ₹" + String.format(java.util.Locale.US, "%.2f", totalAmount);
-
-            AndroidConfig androidConfig = AndroidConfig.builder()
-                    .setPriority(AndroidConfig.Priority.HIGH)
-                    .setTtl(3600 * 1000L)
-                    .build();
-
-            WebpushConfig webpushConfig = WebpushConfig.builder()
-                    .setNotification(WebpushNotification.builder()
-                            .setTitle(title)
-                            .setBody(body)
-                            .setIcon("/images/logo.png")
-                            .build())
-                    .build();
-
-            for (String token : recipientTokens(order)) {
-                Message message = Message.builder()
-                        .setToken(token)
-                        .setAndroidConfig(androidConfig)
-                        .setWebpushConfig(webpushConfig)
-                        .putData("type", "NEW_ORDER")
-                        .putData("orderId", orderId)
-                        .putData("customerName", bookingName)
-                        .putData("totalAmount", String.valueOf(totalAmount))
-                        .putData("title", title)
-                        .putData("body", body)
-                        .build();
-                logger.info("✅ FCM notification sent: {}", firebaseMessaging.send(message));
-            }
-
-        } catch (Exception e) {
-            logger.error("❌ Failed to send FCM notification", e);
-        }
-    }
-
-    @Async
     public void sendOrderCancelledNotification(Order order) {
         try {
             String orderId = order.getId() != null ? order.getId() : "UNKNOWN";

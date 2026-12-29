@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
@@ -35,7 +34,7 @@ class FCMNotificationRecipientTest {
     }
 
     @Test
-    void menuOrdersGoToAdminKitchenAndLegacyStaffOnceNeverGeneral() throws Exception {
+    void menuCancellationsGoToAdminKitchenAndLegacyStaffOnceNeverGeneral() throws Exception {
         FirebaseMessaging fcm = mock(FirebaseMessaging.class);
         UserRepository users = mock(UserRepository.class);
         when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(List.of(user("shared")));
@@ -45,7 +44,7 @@ class FCMNotificationRecipientTest {
         when(users.findByRolesContaining("ROLE_GENERAL")).thenReturn(List.of(user("general")));
         FCMNotificationService service = new FCMNotificationService(fcm, users);
 
-        service.sendNewOrderNotification(orderOf("MENU"));
+        service.sendOrderCancelledNotification(orderOf("MENU"));
 
         ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
         verify(fcm, org.mockito.Mockito.times(4)).send(sent.capture());
@@ -53,12 +52,12 @@ class FCMNotificationRecipientTest {
     }
 
     @Test
-    void essentialsExcludeKitchenAndDemotedUsersStopReceivingPushes() throws Exception {
+    void essentialCancellationsGoOnlyToAdmin() throws Exception {
         FirebaseMessaging fcm = mock(FirebaseMessaging.class);
         UserRepository users = mock(UserRepository.class);
         User admin = user("admin");
         when(users.findByRolesContaining("ROLE_SUPERADMIN")).thenReturn(List.of());
-        when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(admin), List.of());
+        when(users.findByRolesContaining("ROLE_ADMIN")).thenReturn(List.of(admin));
         when(users.findByRolesContaining("ROLE_KITCHEN")).thenReturn(List.of(user("kitchen")));
         FCMNotificationService service = new FCMNotificationService(fcm, users);
 
@@ -67,12 +66,6 @@ class FCMNotificationRecipientTest {
         ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
         verify(fcm).send(sent.capture());
         assertEquals("admin", tokenOf(sent.getValue()));
-
-        clearInvocations(fcm);
-        service.sendNewOrderNotification(orderOf("ESSENTIAL"));
-        verify(fcm, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any());
-        service.sendNewOrderNotification(orderOf("CUSTOM_ESSENTIAL"));
-        verify(fcm, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any());
     }
 
     private static User user(String token) {

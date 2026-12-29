@@ -108,11 +108,11 @@ class OrderCreateIdempotencyTest {
     }
 
     @Test
-    void ordinaryStaffOrderStillAlertsKitchen() {
+    void ordinaryStaffOrderDoesNotSendNewOrderPush() {
         Order result = service.createOrder(request, "kitchen-user", "live-1", true);
 
         assertEquals("ORDERED", result.getStatus());
-        verify(fcm).sendNewOrderNotification(result);
+        verifyNoInteractions(fcm);
     }
 
     @Test
@@ -124,7 +124,7 @@ class OrderCreateIdempotencyTest {
 
         assertEquals("CUSTOM_FOOD", result.getItems().get(0).getType());
         assertEquals(251.0, result.getTotalAmount());
-        verify(fcm).sendNewOrderNotification(result);
+        verifyNoInteractions(fcm);
     }
 
     @Test

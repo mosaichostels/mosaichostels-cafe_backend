@@ -147,9 +147,6 @@ public class OrderService {
         }
         syncInventorySales(saved.getId());
         log.info("New order created for {} in {}", saved.getBookingName(), saved.getDormitory());
-        if (!saved.isAlreadyServed()) {
-            fcmNotificationService.sendNewOrderNotification(saved);
-        }
         try {
             auditService.logAction("ORDER_CREATED", "Created order for " + saved.getBookingName() + " in " + saved.getDormitory());
         } catch (RuntimeException e) {

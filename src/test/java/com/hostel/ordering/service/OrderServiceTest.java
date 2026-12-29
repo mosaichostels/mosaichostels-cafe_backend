@@ -161,7 +161,7 @@ class OrderServiceTest {
         assertSame(order, chargeService().createOrder(request, "Guest", "key1"));
 
         verify(auditService).logAction(eq("INVENTORY_WRITE_FAILED"), contains("order1"));
-        verify(fcmNotificationService).sendNewOrderNotification(order);
+        verifyNoInteractions(fcmNotificationService);
     }
 
     @Test
